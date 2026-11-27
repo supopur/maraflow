@@ -405,18 +405,23 @@ public final class MflwEmitter {
                 int rstSlot = findInputSlotByShortName(b, inSlots, "Rst");
 
                 int manSlot = hasInputPin(b, "Man") ? findInputSlotByShortName(b, inSlots, "Man") : NativeMaraVm.SLOT_ALWAYS_ENABLED;
-                int manOutSlot = hasInputPin(b, "ManOut") ? findInputSlotByShortName(b, inSlots, "ManOut") : NativeMaraVm.SLOT_ALWAYS_ENABLED;
+                int manOutSlot = hasInputPin(b, "MIn") ? findInputSlotByShortName(b, inSlots, "MIn")
+                        : (hasInputPin(b, "ManOut") ? findInputSlotByShortName(b, inSlots, "ManOut") : NativeMaraVm.SLOT_ALWAYS_ENABLED);
                 int ffSlot = hasInputPin(b, "FF") ? findInputSlotByShortName(b, inSlots, "FF") : NativeMaraVm.SLOT_ALWAYS_ENABLED;
 
                 int outMinSlot;
-                if (hasInputPin(b, "OutMin")) {
+                if (hasInputPin(b, "Min")) {
+                    outMinSlot = findInputSlotByShortName(b, inSlots, "Min");
+                } else if (hasInputPin(b, "OutMin")) {
                     outMinSlot = findInputSlotByShortName(b, inSlots, "OutMin");
                 } else {
                     outMinSlot = allocSlot(DataType.FLOAT);
                     addInitEntry(outMinSlot, DataType.FLOAT, b.getCustomProperties().getOrDefault("OutMin", "0"));
                 }
                 int outMaxSlot;
-                if (hasInputPin(b, "OutMax")) {
+                if (hasInputPin(b, "Max")) {
+                    outMaxSlot = findInputSlotByShortName(b, inSlots, "Max");
+                } else if (hasInputPin(b, "OutMax")) {
                     outMaxSlot = findInputSlotByShortName(b, inSlots, "OutMax");
                 } else {
                     outMaxSlot = allocSlot(DataType.FLOAT);

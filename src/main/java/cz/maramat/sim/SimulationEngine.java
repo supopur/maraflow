@@ -1509,11 +1509,11 @@ public class SimulationEngine {
                 double ki = findInputVal(ins, "Ki", 0.0);
                 double kd = findInputVal(ins, "Kd", 0.0);
                 boolean man = findInputVal(ins, "Man", 0.0) != 0.0;
-                double manOut = findInputVal(ins, "ManOut", 0.0);
+                double manOut = findInputVal(ins, "MIn", findInputVal(ins, "ManOut", 0.0));
                 double defMin = parseDoubleOr(b.getCustomProperties().get("OutMin"), 0.0);
                 double defMax = parseDoubleOr(b.getCustomProperties().get("OutMax"), 100.0);
-                double minRaw = findInputVal(ins, "OutMin", defMin);
-                double maxRaw = findInputVal(ins, "OutMax", defMax);
+                double minRaw = findInputVal(ins, "Min", findInputVal(ins, "OutMin", defMin));
+                double maxRaw = findInputVal(ins, "Max", findInputVal(ins, "OutMax", defMax));
                 double lo = Math.min(minRaw, maxRaw);
                 double hi = Math.max(minRaw, maxRaw);
                 double ff = findInputVal(ins, "FF", 0.0);

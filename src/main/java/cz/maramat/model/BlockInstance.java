@@ -238,9 +238,9 @@ public class BlockInstance {
         inputs.add(preservePin(oldIn, "Kd", "Derivative Gain", DataType.FLOAT, "0"));
         if (industrial) {
             inputs.add(preservePin(oldIn, "Man", "Manual Mode", DataType.BOOL, "0"));
-            inputs.add(preservePin(oldIn, "ManOut", "Manual Output", DataType.FLOAT, "0"));
-            inputs.add(preservePin(oldIn, "OutMin", "Output Min", DataType.FLOAT, customProperties.getOrDefault("OutMin", "0")));
-            inputs.add(preservePin(oldIn, "OutMax", "Output Max", DataType.FLOAT, customProperties.getOrDefault("OutMax", "100")));
+            inputs.add(preservePin(oldIn, "MIn", "Manual Output", DataType.FLOAT, "0"));
+            inputs.add(preservePin(oldIn, "Min", "Output Min", DataType.FLOAT, customProperties.getOrDefault("OutMin", "0")));
+            inputs.add(preservePin(oldIn, "Max", "Output Max", DataType.FLOAT, customProperties.getOrDefault("OutMax", "100")));
             inputs.add(preservePin(oldIn, "FF", "Feedforward", DataType.FLOAT, "0"));
         }
         inputs.add(preservePin(oldIn, "Rst", "Reset", DataType.BOOL, "0"));
