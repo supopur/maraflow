@@ -108,6 +108,36 @@ public class Wire {
         routeShortest(new Point2D.Double(start.x, start.y), new Point2D.Double(end.x, end.y));
     }
 
+    /**
+     * Routes a self-loop wire (sourceBlock == targetBlock) cleanly around the shorter
+     * vertical perimeter (above header or below bottom) while clearing live value pills.
+     */
+    public void routeSelfLoop(BlockInstance block, Point2D.Double start, Point2D.Double end, int laneIndex) {
+        if (block == null) {
+            routeShortest(start, end);
+            return;
+        }
+        userEditedRoute = false;
+        gridPoints.clear();
+        double x1 = start.x;
+        double y1 = start.y;
+        double x2 = end.x;
+        double y2 = end.y;
+        double laneOffset = Math.max(0, laneIndex) * 0.5;
+        double stepOut = 2.5 + laneOffset;
+        double topY = block.getGridY() - 1.5 - laneOffset;
+        double botY = block.getGridY() + block.getGridHeight() + 1.0 + laneOffset;
+        double avgPinY = (y1 + y2) / 2.0;
+        double midY = (Math.abs(avgPinY - topY) <= Math.abs(botY - avgPinY)) ? topY : botY;
+
+        gridPoints.add(new Point2D.Double(x1, y1));
+        gridPoints.add(new Point2D.Double(x1 + stepOut, y1));
+        gridPoints.add(new Point2D.Double(x1 + stepOut, midY));
+        gridPoints.add(new Point2D.Double(x2 - stepOut, midY));
+        gridPoints.add(new Point2D.Double(x2 - stepOut, y2));
+        gridPoints.add(new Point2D.Double(x2, y2));
+    }
+
     public void updateEndpoints(Point2D.Double newStart, Point2D.Double newEnd) {
         if (!userEditedRoute || gridPoints.size() < 2) {
             routeShortest(newStart, newEnd);

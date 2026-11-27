@@ -140,6 +140,7 @@ public final class BlockSorter {
         for (int iter = 0; iter < maxIter; iter++) {
             boolean changed = false;
             for (Wire w : page.getWires()) {
+                if (w.getSourceBlockId().equals(w.getTargetBlockId())) continue;
                 int rSrc = rankMap.getOrDefault(w.getSourceBlockId(), 0);
                 int rDst = rankMap.getOrDefault(w.getTargetBlockId(), 0);
                 if (rDst <= rSrc && rSrc < maxIter) {
@@ -175,16 +176,27 @@ public final class BlockSorter {
         }
 
         // Re-route all wires cleanly
+        Map<String, Integer> selfLoopLanes = new HashMap<>();
         for (Wire w : page.getWires()) {
             BlockInstance src = byId.get(w.getSourceBlockId());
             BlockInstance dst = byId.get(w.getTargetBlockId());
             if (src != null && dst != null
                     && w.getSourcePinIndex() < src.getOutputs().size()
                     && w.getTargetPinIndex() < dst.getInputs().size()) {
-                w.routeShortest(
-                        src.getOutputPinAnchorGrid(w.getSourcePinIndex()),
-                        dst.getInputPinAnchorGrid(w.getTargetPinIndex())
-                );
+                if (src == dst) {
+                    int lane = selfLoopLanes.merge(src.getId(), 1, Integer::sum) - 1;
+                    w.routeSelfLoop(
+                            src,
+                            src.getOutputPinAnchorGrid(w.getSourcePinIndex()),
+                            dst.getInputPinAnchorGrid(w.getTargetPinIndex()),
+                            lane
+                    );
+                } else {
+                    w.routeShortest(
+                            src.getOutputPinAnchorGrid(w.getSourcePinIndex()),
+                            dst.getInputPinAnchorGrid(w.getTargetPinIndex())
+                    );
+                }
             }
         }
     }

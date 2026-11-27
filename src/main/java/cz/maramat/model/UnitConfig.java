@@ -25,7 +25,7 @@ public class UnitConfig {
     }
 
     public enum BootMode {
-        AUTO_RUN("Auto-Run saved program on boot"),
+        AUTO_RUN("Auto-Run"),
         BOOT_TO_STOP("Boot to STOP");
 
         private final String label;
@@ -41,8 +41,8 @@ public class UnitConfig {
     }
 
     public enum Rs485Mode {
-        MARAPROT("MaraProt v1 (Programming / Watch)"),
-        MODBUS_MASTER("Modbus RTU Master (MbRtuRead / Write)"),
+        MARAPROT("MaraProt v1"),
+        MODBUS_MASTER("Modbus RTU Master"),
         MODBUS_SLAVE("Modbus RTU Slave");
 
         private final String label;

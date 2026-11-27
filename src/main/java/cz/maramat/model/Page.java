@@ -238,6 +238,7 @@ public class Page {
     }
 
     public void updateWiresForBlock(BlockInstance block) {
+        int selfLoopLane = 0;
         for (Wire w : wires) {
             if (w.getSourceBlockId().equals(block.getId()) || w.getTargetBlockId().equals(block.getId())) {
                 BlockInstance src = findBlockById(w.getSourceBlockId());
@@ -247,7 +248,11 @@ public class Page {
                         && w.getTargetPinIndex() < dst.getInputs().size()) {
                     Point2D.Double pStart = src.getOutputPinAnchorGrid(w.getSourcePinIndex());
                     Point2D.Double pEnd = dst.getInputPinAnchorGrid(w.getTargetPinIndex());
-                    w.updateEndpoints(pStart, pEnd);
+                    if (src == dst && !w.isUserEditedRoute()) {
+                        w.routeSelfLoop(src, pStart, pEnd, selfLoopLane++);
+                    } else {
+                        w.updateEndpoints(pStart, pEnd);
+                    }
                     if (!w.isCustomNetName()) {
                         w.setNetName(src.getName() + "." + src.getOutputs().get(w.getSourcePinIndex()).getShortName(), false);
                     }

@@ -48,14 +48,14 @@ public final class BlockCatalog {
         ));
         reg(new BlockDefinition(
                 "Bool.RS", "Bool", "RS", "RS",
-                List.of(enPin(), pin("S", "Set Input", DataType.BOOL, "0"), pin("R", "Reset Input (Dominant)", DataType.BOOL, "0")),
-                List.of(pin("Q", "Latch Output", DataType.BOOL, "0"), pin("nQ", "Inverted Latch Output", DataType.BOOL, "1")),
+                List.of(enPin(), pin("S", "Set", DataType.BOOL, "0"), pin("R", "Reset", DataType.BOOL, "0")),
+                List.of(pin("Q", "Output", DataType.BOOL, "0"), pin("nQ", "Inverted Output", DataType.BOOL, "1")),
                 3, 3, false, false, 0.12
         ));
         reg(new BlockDefinition(
                 "Bool.SR", "Bool", "SR", "SR",
-                List.of(enPin(), pin("S", "Set Input (Dominant)", DataType.BOOL, "0"), pin("R", "Reset Input", DataType.BOOL, "0")),
-                List.of(pin("Q", "Latch Output", DataType.BOOL, "0"), pin("nQ", "Inverted Latch Output", DataType.BOOL, "1")),
+                List.of(enPin(), pin("S", "Set", DataType.BOOL, "0"), pin("R", "Reset", DataType.BOOL, "0")),
+                List.of(pin("Q", "Output", DataType.BOOL, "0"), pin("nQ", "Inverted Output", DataType.BOOL, "1")),
                 3, 3, false, false, 0.12
         ));
 
@@ -350,11 +350,11 @@ public final class BlockCatalog {
                 "Main.Execution.Interrupt", "Main/Execution", "Interrupt", "IntCap",
                 List.of(
                         enPin(),
-                        pin("Rst", "Reset Latched Flag (End of Scan)", DataType.BOOL, "0")
+                        pin("Rst", "Reset", DataType.BOOL, "0")
                 ),
                 List.of(
-                        pin("Val", "Captured Event Value (GPIO / Pulse us / Count)", DataType.INT, "0"),
-                        pin("Flg", "Interrupt Occurred Since Last Rst", DataType.BOOL, "0")
+                        pin("Val", "Captured Value", DataType.INT, "0"),
+                        pin("Flg", "Interrupt Flag", DataType.BOOL, "0")
                 ),
                 4, 3, false, true, 0.25
         ));
@@ -363,12 +363,12 @@ public final class BlockCatalog {
                 "Main.Safety.EStop", "Main/Safety", "EStop", "EStop",
                 List.of(
                         enPin(),
-                        pin("Rst", "Manual Safety Reset (Rising Edge)", DataType.BOOL, "0")
+                        pin("Rst", "Reset", DataType.BOOL, "0")
                 ),
                 List.of(
-                        pin("Safe", "Safety OK (1=Run, 0=Tripped)", DataType.BOOL, "1"),
-                        pin("Trip", "E-Stop Tripped Active", DataType.BOOL, "0"),
-                        pin("Src", "Tripped Channel Bitmask", DataType.INT, "0")
+                        pin("Safe", "Safety OK", DataType.BOOL, "1"),
+                        pin("Trip", "Tripped", DataType.BOOL, "0"),
+                        pin("Src", "Channel Bitmask", DataType.INT, "0")
                 ),
                 4, 3, false, false, 0.20
         ));
@@ -532,62 +532,62 @@ public final class BlockCatalog {
         ));
         // 8. Ladder (LD) Contacts & Coils
         reg(new BlockDefinition(
-                "Ladder.Contact.NO", "Ladder (LD)/Contacts", "NO Contact (--| |--)", "NO",
+                "Ladder.Contact.NO", "Ladder (LD)/Contacts", "NO Contact", "NO",
                 List.of(enPin()), List.of(pin("Q", "Contact Output", DataType.BOOL, "0")),
                 3, 2, false, false, 0.06
         ));
         reg(new BlockDefinition(
-                "Ladder.Contact.NC", "Ladder (LD)/Contacts", "NC Contact (--|/|--)", "NC",
+                "Ladder.Contact.NC", "Ladder (LD)/Contacts", "NC Contact", "NC",
                 List.of(enPin()), List.of(pin("Q", "Contact Output", DataType.BOOL, "0")),
                 3, 2, false, false, 0.06
         ));
         reg(new BlockDefinition(
-                "Ladder.Contact.POS", "Ladder (LD)/Contacts", "Rising Contact (--|P|--)", "POS",
+                "Ladder.Contact.POS", "Ladder (LD)/Contacts", "Rising Contact", "POS",
                 List.of(enPin()), List.of(pin("Q", "Contact Output", DataType.BOOL, "0")),
                 3, 2, false, false, 0.06
         ));
         reg(new BlockDefinition(
-                "Ladder.Contact.NEG", "Ladder (LD)/Contacts", "Falling Contact (--|N|--)", "NEG",
+                "Ladder.Contact.NEG", "Ladder (LD)/Contacts", "Falling Contact", "NEG",
                 List.of(enPin()), List.of(pin("Q", "Contact Output", DataType.BOOL, "0")),
                 3, 2, false, false, 0.06
         ));
         reg(new BlockDefinition(
-                "Ladder.Coil.NORMAL", "Ladder (LD)/Coils", "Normal Coil (--( )--)", "Coil",
+                "Ladder.Coil.NORMAL", "Ladder (LD)/Coils", "Normal Coil", "Coil",
                 List.of(enPin()), List.of(),
                 3, 2, false, false, 0.06
         ));
         reg(new BlockDefinition(
-                "Ladder.Coil.NEGATED", "Ladder (LD)/Coils", "Negated Coil (--(/)--)", "NCoil",
+                "Ladder.Coil.NEGATED", "Ladder (LD)/Coils", "Negated Coil", "NCoil",
                 List.of(enPin()), List.of(),
                 3, 2, false, false, 0.06
         ));
         reg(new BlockDefinition(
-                "Ladder.Coil.SET", "Ladder (LD)/Coils", "Set Coil (--(S)--)", "SCoil",
+                "Ladder.Coil.SET", "Ladder (LD)/Coils", "Set Coil", "SCoil",
                 List.of(enPin()), List.of(),
                 3, 2, false, false, 0.06
         ));
         reg(new BlockDefinition(
-                "Ladder.Coil.RESET", "Ladder (LD)/Coils", "Reset Coil (--(R)--)", "RCoil",
+                "Ladder.Coil.RESET", "Ladder (LD)/Coils", "Reset Coil", "RCoil",
                 List.of(enPin()), List.of(),
                 3, 2, false, false, 0.06
         ));
         reg(new BlockDefinition(
-                "Ladder.Coil.POS", "Ladder (LD)/Coils", "Rising Coil (--(P)--)", "PCoil",
+                "Ladder.Coil.POS", "Ladder (LD)/Coils", "Rising Coil", "PCoil",
                 List.of(enPin()), List.of(),
                 3, 2, false, false, 0.06
         ));
         reg(new BlockDefinition(
-                "Ladder.Coil.NEG", "Ladder (LD)/Coils", "Falling Coil (--(N)--)", "FCoil",
+                "Ladder.Coil.NEG", "Ladder (LD)/Coils", "Falling Coil", "FCoil",
                 List.of(enPin()), List.of(),
                 3, 2, false, false, 0.06
         ));
         reg(new BlockDefinition(
-                "Ladder.Coil.WRITE_REG", "Ladder (LD)/Registers & Analog", "Write Register (--[REG :=]--)", "RegCoil",
+                "Ladder.Coil.WRITE_REG", "Ladder (LD)/Registers & Analog", "Write Register", "RegCoil",
                 List.of(enPin(), pin("In", "Register Value", DataType.INT, "1")), List.of(),
                 4, 2, false, true, 0.12
         ));
         reg(new BlockDefinition(
-                "Ladder.Coil.ANALOG", "Ladder (LD)/Registers & Analog", "Analog Output / Move (--[AO :=]--)", "AOCoil",
+                "Ladder.Coil.ANALOG", "Ladder (LD)/Registers & Analog", "Analog Output / Move", "AOCoil",
                 List.of(enPin(), pin("In", "Analog Source", DataType.INT, "AI0")), List.of(),
                 4, 2, false, true, 0.12
         ));

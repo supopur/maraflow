@@ -230,6 +230,22 @@ public final class MflwEmitter {
         if (id == null || id.startsWith("Visual.Vars.")) return;
 
         int[] inSlots = resolveAllInputs(out, b, wiredSourceSlot);
+        // Snapshot any input slot that aliases one of this block's own output slots (self-loop z^-1 safety)
+        int outCount = b.getOutputs().size();
+        for (int i = 0; i < inSlots.length; i++) {
+            int inSlot = inSlots[i];
+            if (inSlot == 0 || inSlot == NativeMaraVm.SLOT_ALWAYS_ENABLED) continue;
+            for (int o = 0; o < outCount; o++) {
+                Integer outSlot = blockPinSlot.get(b.getId() + ":OUT:" + o);
+                if (outSlot != null && outSlot == inSlot) {
+                    DataType pinDt = b.getInputs().get(i).getDataType();
+                    int snapSlot = allocSlot(pinDt);
+                    writeWord(out, NativeMaraVm.OP_MOV, 0, NativeMaraVm.SLOT_ALWAYS_ENABLED, snapSlot, inSlot);
+                    inSlots[i] = snapSlot;
+                    break;
+                }
+            }
+        }
         emitFbdBlockWithInputs(out, b, inSlots, blockPinSlot);
     }
 

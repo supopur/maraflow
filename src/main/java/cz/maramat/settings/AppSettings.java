@@ -82,6 +82,9 @@ public final class AppSettings {
     // Help
     private String helpLanguage = "auto"; // "auto", "en", "cs"
 
+    // Recent Projects
+    private final List<String> recentProjectPaths = new ArrayList<>();
+
     private final List<Runnable> listeners = new java.util.concurrent.CopyOnWriteArrayList<>();
 
     private AppSettings() {
@@ -502,8 +505,46 @@ public final class AppSettings {
             lastTcpPort = Math.clamp(parseInt(props.getProperty("lastTcpPort"), lastTcpPort), 1, 65535);
             lastTcpUnitId = Math.clamp(parseInt(props.getProperty("lastTcpUnitId"), lastTcpUnitId), 0, 254);
             helpLanguage = props.getProperty("helpLanguage", helpLanguage);
+            try {
+                defaultHeaderColor = HeaderColor.valueOf(props.getProperty("defaultHeaderColor", defaultHeaderColor.name()).trim());
+            } catch (IllegalArgumentException ignored) {}
+            try {
+                defaultSortMode = OrderSortMode.valueOf(props.getProperty("defaultSortMode", defaultSortMode.name()).trim());
+            } catch (IllegalArgumentException ignored) {}
+            defaultThreadId = Math.clamp(parseInt(props.getProperty("defaultThreadId"), defaultThreadId), 1, 5);
+            scopeMaxSamples = Math.clamp(parseInt(props.getProperty("scopeMaxSamples"), scopeMaxSamples), 50, 5000);
+            stIntelliSenseEnabled = Boolean.parseBoolean(props.getProperty("stIntelliSenseEnabled", String.valueOf(stIntelliSenseEnabled)));
+            stAutoPopup = Boolean.parseBoolean(props.getProperty("stAutoPopup", String.valueOf(stAutoPopup)));
+            stPopupDelayMs = Math.clamp(parseInt(props.getProperty("stPopupDelayMs"), stPopupDelayMs), 0, 2000);
+            stRealtimeDiagnostics = Boolean.parseBoolean(props.getProperty("stRealtimeDiagnostics", String.valueOf(stRealtimeDiagnostics)));
+            stGutterMarkers = Boolean.parseBoolean(props.getProperty("stGutterMarkers", String.valueOf(stGutterMarkers)));
+            stSquigglyUnderlines = Boolean.parseBoolean(props.getProperty("stSquigglyUnderlines", String.valueOf(stSquigglyUnderlines)));
+            recentProjectPaths.clear();
+            int recCount = Math.clamp(parseInt(props.getProperty("recentProjectCount"), 0), 0, 10);
+            for (int i = 0; i < recCount; i++) {
+                String p = props.getProperty("recentProject." + i);
+                if (p != null && !p.isBlank()) {
+                    recentProjectPaths.add(p.trim());
+                }
+            }
         } catch (Exception ignored) {
         }
+    }
+
+    public List<String> getRecentProjectPaths() {
+        return List.copyOf(recentProjectPaths);
+    }
+
+    public void setRecentProjectPaths(List<String> paths) {
+        recentProjectPaths.clear();
+        if (paths != null) {
+            for (int i = 0; i < Math.min(10, paths.size()); i++) {
+                if (paths.get(i) != null && !paths.get(i).isBlank()) {
+                    recentProjectPaths.add(paths.get(i));
+                }
+            }
+        }
+        save();
     }
 
     public synchronized void save() {
@@ -516,6 +557,10 @@ public final class AppSettings {
         props.setProperty("showGridByDefault", String.valueOf(showGridByDefault));
         props.setProperty("showExecInfoByDefault", String.valueOf(showExecInfoByDefault));
         props.setProperty("autoBundleBus", String.valueOf(autoBundleBus));
+        props.setProperty("defaultHeaderColor", defaultHeaderColor.name());
+        props.setProperty("defaultSortMode", defaultSortMode.name());
+        props.setProperty("defaultThreadId", String.valueOf(defaultThreadId));
+        props.setProperty("scopeMaxSamples", String.valueOf(scopeMaxSamples));
         props.setProperty("defaultCommMethod", defaultCommMethod);
         props.setProperty("defaultBaudRate", defaultBaudRate);
         props.setProperty("defaultSerialPort", defaultSerialPort);
@@ -529,7 +574,17 @@ public final class AppSettings {
         props.setProperty("lastTcpIp", lastTcpIp);
         props.setProperty("lastTcpPort", String.valueOf(lastTcpPort));
         props.setProperty("lastTcpUnitId", String.valueOf(lastTcpUnitId));
+        props.setProperty("stIntelliSenseEnabled", String.valueOf(stIntelliSenseEnabled));
+        props.setProperty("stAutoPopup", String.valueOf(stAutoPopup));
+        props.setProperty("stPopupDelayMs", String.valueOf(stPopupDelayMs));
+        props.setProperty("stRealtimeDiagnostics", String.valueOf(stRealtimeDiagnostics));
+        props.setProperty("stGutterMarkers", String.valueOf(stGutterMarkers));
+        props.setProperty("stSquigglyUnderlines", String.valueOf(stSquigglyUnderlines));
         props.setProperty("helpLanguage", helpLanguage);
+        props.setProperty("recentProjectCount", String.valueOf(recentProjectPaths.size()));
+        for (int i = 0; i < recentProjectPaths.size(); i++) {
+            props.setProperty("recentProject." + i, recentProjectPaths.get(i));
+        }
         try (java.io.OutputStream out = java.nio.file.Files.newOutputStream(file)) {
             props.store(out, "MaraFlow Application Settings");
         } catch (Exception ignored) {

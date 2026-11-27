@@ -169,10 +169,18 @@ public class MainWindow extends JFrame {
             @Override
             public void onClearRecentFiles() {
                 recentFiles.clear();
+                AppSettings.get().setRecentProjectPaths(List.of());
                 homeScreenPanel.setRecentFiles(recentFiles);
                 rebuildRecentProjectsMenu();
             }
         });
+        for (String path : AppSettings.get().getRecentProjectPaths()) {
+            File f = new File(path);
+            if (f.exists()) {
+                recentFiles.add(f);
+            }
+        }
+        homeScreenPanel.setRecentFiles(recentFiles);
 
         // 1. Build Library Dock (Left — Pop-Outable / Undockable)
         libraryTreePanel = new LibraryTreePanel();
@@ -794,7 +802,8 @@ public class MainWindow extends JFrame {
         commMenu.addSeparator();
 
         JMenuItem readPlcItem = new JMenuItem("Read Program from PLC...");
-        readPlcItem.addActionListener(e -> actionUpload());
+        readPlcItem.setEnabled(false);
+        readPlcItem.setToolTipText("Program readback from PLC is not supported in this firmware version");
         commMenu.add(readPlcItem);
 
         JMenuItem syncRtcItem = new JMenuItem("Set PLC RTC / Time");
@@ -1790,6 +1799,7 @@ public class MainWindow extends JFrame {
         while (recentFiles.size() > 10) {
             recentFiles.removeLast();
         }
+        AppSettings.get().setRecentProjectPaths(recentFiles.stream().map(File::getAbsolutePath).toList());
         homeScreenPanel.setRecentFiles(recentFiles);
         rebuildRecentProjectsMenu();
     }

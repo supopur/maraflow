@@ -1099,7 +1099,7 @@ public class FbdCanvas extends JPanel {
                 if (creatingWire) {
                     creatingWire = false;
                     PinHit endHit = findPinAtPixel(page, e.getX(), e.getY());
-                    if (endHit != null && endHit.block != wireStartBlock && (endHit.isInput == wireStartIsOutput)) {
+                    if (endHit != null && (endHit.isInput == wireStartIsOutput)) {
                         BlockInstance srcBlock = wireStartIsOutput ? wireStartBlock : endHit.block;
                         int srcPin = wireStartIsOutput ? wireStartPinIndex : endHit.pinIndex;
                         BlockInstance dstBlock = wireStartIsOutput ? endHit.block : wireStartBlock;
@@ -1129,6 +1129,13 @@ public class FbdCanvas extends JPanel {
                         Point2D.Double startG = srcBlock.getOutputPinAnchorGrid(srcPin);
                         Point2D.Double endG = dstBlock.getInputPinAnchorGrid(dstPin);
                         Wire newWire = new Wire(srcBlock.getId(), srcPin, dstBlock.getId(), dstPin, netName, startG, endG);
+                        if (srcBlock == dstBlock) {
+                            int selfLane = (int) page.getWires().stream()
+                                    .filter(w -> w.getSourceBlockId().equals(srcBlock.getId())
+                                            && w.getTargetBlockId().equals(srcBlock.getId()))
+                                    .count();
+                            newWire.routeSelfLoop(srcBlock, startG, endG, selfLane);
+                        }
                         page.getWires().add(newWire);
 
                         // If dstBlock is "Visual.Value", auto-adjust its input pin DataType to match srcPin's DataType
@@ -1137,13 +1144,15 @@ public class FbdCanvas extends JPanel {
                             dstBlock.getInputs().get(0).setDataType(srcType);
                         }
 
-                        // Auto-bundle into Bus if enabled in Settings or if block pair is already bundled!
-                        List<Wire> pairWires = findWiresBetweenBlockPair(page, srcBlock.getId(), dstBlock.getId());
-                        boolean alreadyBundled = pairWires.stream().anyMatch(w -> w.getBusId() != null);
-                        if (pairWires.size() >= 2 && (alreadyBundled || AppSettings.get().isAutoBundleBus())) {
-                            String busKey = srcBlock.getId() + "->" + dstBlock.getId();
-                            for (Wire pw : pairWires) {
-                                pw.setBusId(busKey);
+                        // Auto-bundle into Bus if enabled in Settings or if block pair is already bundled (never self-loops)
+                        if (!srcBlock.getId().equals(dstBlock.getId())) {
+                            List<Wire> pairWires = findWiresBetweenBlockPair(page, srcBlock.getId(), dstBlock.getId());
+                            boolean alreadyBundled = pairWires.stream().anyMatch(w -> w.getBusId() != null);
+                            if (pairWires.size() >= 2 && (alreadyBundled || AppSettings.get().isAutoBundleBus())) {
+                                String busKey = srcBlock.getId() + "->" + dstBlock.getId();
+                                for (Wire pw : pairWires) {
+                                    pw.setBusId(busKey);
+                                }
                             }
                         }
 

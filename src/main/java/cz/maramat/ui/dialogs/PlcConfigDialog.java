@@ -358,8 +358,18 @@ public class PlcConfigDialog extends JDialog {
         JPanel ruleBtns = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 2));
         JButton addRuleBtn = new JButton("+ Add Input");
         addRuleBtn.addActionListener(e -> {
-            int nextCh = Math.min(15, workingRules.size());
-            workingRules.add(new EStopConfig.InputRule("DI" + nextCh, true, true, ""));
+            if (workingRules.size() >= 4) {
+                JOptionPane.showMessageDialog(
+                        this,
+                        "Hardware E-Stop supports at most 4 input rules.",
+                        "E-Stop Limit",
+                        JOptionPane.WARNING_MESSAGE
+                );
+                return;
+            }
+            int[] validDios = cz.maramat.model.TargetPinMap.VALID_DIO_NUMBERS;
+            int ch = validDios[Math.min(workingRules.size(), validDios.length - 1)];
+            workingRules.add(new EStopConfig.InputRule("DI" + ch, true, true, ""));
             rulesTableModel.fireTableDataChanged();
         });
         JButton removeRuleBtn = new JButton("- Remove Selected");
