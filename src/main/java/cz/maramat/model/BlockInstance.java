@@ -88,11 +88,12 @@ public class BlockInstance {
             customProperties.put("DataType", dt.name());
         }
         if (definitionId.equals("IO.IREF")) {
-            customProperties.put("Channel", "DI0");
+            customProperties.put("Channel", "DI2");
         } else if (definitionId.equals("IO.OREF")) {
-            customProperties.put("Channel", "DO0");
+            customProperties.put("Channel", "DO2");
         } else if (definitionId.equals("IO.PWM")) {
-            customProperties.put("Channel", "PWM0");
+            customProperties.put("PwmMode", "Hardware Timer");
+            customProperties.put("Channel", "PWM4");
         } else if (definitionId.equals("IO.CH455G")) {
             customProperties.put("SclPin", "DIO2");
             customProperties.put("SdaPin", "DIO3");

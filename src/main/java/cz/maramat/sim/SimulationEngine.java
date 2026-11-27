@@ -1193,6 +1193,12 @@ public class SimulationEngine {
                 }
             } else if ("IO.CH455G".equals(defId) && !b.getOutputs().isEmpty()) {
                 b.getOutputs().getFirst().setRuntimeValue(0.0);
+            } else if ("IO.PWM".equals(defId)) {
+                String ch = b.getCustomProperties().getOrDefault("Channel", "PWM4");
+                setOperandValue(project, ch, 0.0);
+                if (!b.getOutputs().isEmpty()) {
+                    b.getOutputs().getFirst().setRuntimeValue(0.0);
+                }
             }
             return;
         }
@@ -1249,11 +1255,22 @@ public class SimulationEngine {
                 }
             }
             case "IO.PWM" -> {
-                String ch = b.getCustomProperties().getOrDefault("Channel", "PWM0");
-                double duty = ins.size() > 2 ? ins.get(2).getRuntimeValue() : 0.0;
-                setOperandValue(project, ch, duty);
-                if (!outs.isEmpty()) {
-                    outs.getFirst().setRuntimeValue(duty > 0.0 ? 1.0 : 0.0);
+                String ch = b.getCustomProperties().getOrDefault("Channel", "PWM4");
+                double freq = ins.size() > 1 ? ins.get(1).getRuntimeValue() : 0.0;
+                double rawDuty = ins.size() > 2 ? ins.get(2).getRuntimeValue() : 0.0;
+                if (Double.isNaN(freq) || Double.isInfinite(freq) || freq <= 0.0) {
+                    setOperandValue(project, ch, 0.0);
+                    if (!outs.isEmpty()) {
+                        outs.getFirst().setRuntimeValue(0.0);
+                    }
+                } else {
+                    double duty = (Double.isNaN(rawDuty) || Double.isInfinite(rawDuty))
+                            ? 0.0
+                            : Math.max(0.0, Math.min(100.0, rawDuty));
+                    setOperandValue(project, ch, duty);
+                    if (!outs.isEmpty()) {
+                        outs.getFirst().setRuntimeValue(duty > 0.0 ? 1.0 : 0.0);
+                    }
                 }
             }
             case "IO.CH455G" -> {

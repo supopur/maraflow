@@ -351,13 +351,43 @@ public class ModulePropertiesDialog extends JDialog {
                     latchBox.setSelectedItem(v);
                     addRow(p, gbc, row++, "Latch Policy:", latchBox);
                     specificControls.put(k, latchBox);
+                } else if (k.equals("PwmMode") && "IO.PWM".equals(defId)) {
+                    JComboBox<String> modeBox = new JComboBox<>(new String[]{"Hardware Timer", "Software PWM"});
+                    modeBox.setSelectedItem(v);
+                    addRow(p, gbc, row++, "PWM Mode:", modeBox);
+                    specificControls.put(k, modeBox);
                 } else if (k.equals("Channel") && defId.startsWith("IO.")) {
                     String[] channels = buildChannelOptionsForBlock(defId);
                     JComboBox<String> chBox = new JComboBox<>(channels);
-                    chBox.setEditable(true);
+                    chBox.setEditable(!"IO.PWM".equals(defId));
                     chBox.setSelectedItem(v);
                     addRow(p, gbc, row++, "I/O Channel:", chBox);
                     specificControls.put(k, chBox);
+                    if ("IO.PWM".equals(defId) && specificControls.get("PwmMode") instanceof JComboBox<?> rawModeBox) {
+                        @SuppressWarnings("unchecked")
+                        JComboBox<String> modeBox = (JComboBox<String>) rawModeBox;
+                        Runnable syncPwmChannels = () -> {
+                            boolean soft = "Software PWM".equals(modeBox.getSelectedItem());
+                            String prev = chBox.getSelectedItem() != null ? chBox.getSelectedItem().toString() : "";
+                            String[] opts = soft ? cz.maramat.model.TargetPinMap.softPwmChannels()
+                                    : cz.maramat.model.TargetPinMap.hwPwmChannels();
+                            chBox.setModel(new javax.swing.DefaultComboBoxModel<>(opts));
+                            String prevDigits = prev.replaceAll("[^0-9]", "");
+                            String desired = (soft ? "SOFTPWM" : "PWM") + prevDigits;
+                            boolean matched = false;
+                            for (String o : opts) {
+                                if (o.equalsIgnoreCase(desired)) {
+                                    chBox.setSelectedItem(o);
+                                    matched = true;
+                                    break;
+                                }
+                            }
+                            if (!matched && opts.length > 0) {
+                                chBox.setSelectedIndex(0);
+                            }
+                        };
+                        modeBox.addActionListener(ev -> syncPwmChannels.run());
+                    }
                 } else if (k.equals("DeviceAddressHex") && ("Comm.I2C.TMP75".equals(defId) || "Comm.I2C.BME280".equals(defId) || "Comm.I2C.SHT40".equals(defId))) {
                     String[] opts = switch (defId) {
                         case "Comm.I2C.BME280" -> new String[]{
@@ -534,24 +564,14 @@ public class ModulePropertiesDialog extends JDialog {
 
     private String[] buildChannelOptionsForBlock(String defId) {
         return switch (defId) {
-            case "IO.IREF" -> new String[]{
-                    "DI2", "DI3", "DI4", "DI5", "DI6", "DI7",
-                    "DI9", "DI10", "DI11", "DI12", "DI13", "DI14", "DI15",
-                    "DI16", "DI17", "DI18", "DI19", "DI20", "DI21",
-                    "DI22", "DI23", "DI24", "DI25", "DI26", "DI27",
-                    "AI0", "AI1", "AI2", "AI3"
-            };
-            case "IO.OREF" -> new String[]{
-                    "DO2", "DO3", "DO4", "DO5", "DO6", "DO7",
-                    "DO9", "DO10", "DO11", "DO12", "DO13", "DO14", "DO15",
-                    "DO16", "DO17", "DO18", "DO19", "DO20", "DO21",
-                    "DO22", "DO23", "DO24", "DO25", "DO26", "DO27",
-                    "AO0", "AO1"
-            };
-            case "IO.PWM" -> new String[]{
-                    "PWM0", "PWM1", "PWM2", "PWM3",
-                    "PWM4", "PWM5", "PWM6", "PWM7"
-            };
+            case "IO.IREF" -> cz.maramat.model.TargetPinMap.irefChannels();
+            case "IO.OREF" -> cz.maramat.model.TargetPinMap.orefChannels();
+            case "IO.PWM" -> {
+                String mode = block.getCustomProperties().getOrDefault("PwmMode", "Hardware Timer");
+                yield "Software PWM".equals(mode)
+                        ? cz.maramat.model.TargetPinMap.softPwmChannels()
+                        : cz.maramat.model.TargetPinMap.hwPwmChannels();
+            }
             default -> STM32_PIN_IDS;
         };
     }

@@ -43,6 +43,7 @@ public final class MflProjectSerializer {
         props.setProperty("project.targetPlatform", project.getTargetPlatform());
         props.setProperty("project.defaultThreadId", Integer.toString(project.getDefaultThreadId()));
         props.setProperty("project.primaryLanguage", project.getPrimaryLanguage().name());
+        props.setProperty("project.pinMapVersion", "2");
 
         UnitConfig ucfg = project.getUnitConfig();
         props.setProperty("project.unit.name", ucfg.getUnitName());
@@ -52,6 +53,8 @@ public final class MflProjectSerializer {
         props.setProperty("project.unit.subnetMask", ucfg.getSubnetMask());
         props.setProperty("project.unit.gateway", ucfg.getGateway());
         props.setProperty("project.unit.tcpPort", Integer.toString(ucfg.getTcpPort()));
+        props.setProperty("project.unit.ntpEnabled", Boolean.toString(ucfg.isNtpEnabled()));
+        props.setProperty("project.unit.ntpServer", ucfg.getNtpServer());
         props.setProperty("project.unit.runOutput", ucfg.getRunOutputPin());
         props.setProperty("project.unit.faultOutput", ucfg.getFaultOutputPin());
         props.setProperty("project.unit.estopOutput", ucfg.getEstopOutputPin());
@@ -323,6 +326,7 @@ public final class MflProjectSerializer {
         project.setTargetPlatform(props.getProperty("project.targetPlatform", "Duino - S"));
         project.setDefaultThreadId(Integer.parseInt(props.getProperty("project.defaultThreadId", "2")));
         project.setPrimaryLanguage(IecLanguage.fromCode(props.getProperty("project.primaryLanguage", "FBD")));
+        int pinMapVersion = Integer.parseInt(props.getProperty("project.pinMapVersion", "1"));
 
         UnitConfig ucfg = project.getUnitConfig();
         ucfg.setUnitName(props.getProperty("project.unit.name", "PLC-1"));
@@ -334,6 +338,8 @@ public final class MflProjectSerializer {
         ucfg.setSubnetMask(props.getProperty("project.unit.subnetMask", "255.255.255.0"));
         ucfg.setGateway(props.getProperty("project.unit.gateway", "192.168.1.1"));
         ucfg.setTcpPort(Integer.parseInt(props.getProperty("project.unit.tcpPort", "5020")));
+        ucfg.setNtpEnabled(Boolean.parseBoolean(props.getProperty("project.unit.ntpEnabled", "false")));
+        ucfg.setNtpServer(props.getProperty("project.unit.ntpServer", "pool.ntp.org"));
         ucfg.setRunOutputPin(props.getProperty("project.unit.runOutput", "None"));
         ucfg.setFaultOutputPin(props.getProperty("project.unit.faultOutput", "None"));
         ucfg.setEstopOutputPin(props.getProperty("project.unit.estopOutput", "None"));
@@ -437,7 +443,13 @@ public final class MflProjectSerializer {
 
             int blockCount = Integer.parseInt(props.getProperty(pfx + "blockCount", "0"));
             for (int bi = 0; bi < blockCount; bi++) {
-                page.getBlocks().add(loadBlockInstance(props, pfx + "block." + bi + ".", bi));
+                BlockInstance loaded = loadBlockInstance(props, pfx + "block." + bi + ".", bi);
+                if (pinMapVersion < 2 && "IO.PWM".equals(loaded.getDefinitionId())) {
+                    String oldCh = loaded.getCustomProperties().getOrDefault("Channel", "PWM0");
+                    loaded.getCustomProperties().put("Channel", cz.maramat.model.TargetPinMap.migrateLegacyPwmChannel(oldCh));
+                    loaded.getCustomProperties().putIfAbsent("PwmMode", "Hardware Timer");
+                }
+                page.getBlocks().add(loaded);
             }
 
             int wireCount = Integer.parseInt(props.getProperty(pfx + "wireCount", "0"));

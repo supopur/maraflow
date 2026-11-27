@@ -641,10 +641,17 @@ public final class MflwEmitter {
             }
             case "IO.PWM" -> {
                 int act = blockPinSlot.getOrDefault(b.getId() + ":OUT:0", 0);
-                int ch = parseIoChannel(b.getIoRefLabel());
+                String rawCh = b.getIoRefLabel();
+                boolean forceSoft = "Software PWM".equals(b.getCustomProperties().getOrDefault("PwmMode", "Hardware Timer"));
+                var spec = cz.maramat.model.TargetPinMap.parsePwmChannel(rawCh, forceSoft);
+                int pwmFlags = NativeMaraVm.PWM_FLAG_DIRECT_DIO | (spec.softPwm() ? NativeMaraVm.PWM_FLAG_SOFT : 0);
                 int frq = inSlotAt(inSlots, firstArg);
                 int dty = inSlotAt(inSlots, firstArg + 1);
-                writeWord(out, NativeMaraVm.OP_IO_PWM, 0, enSlot, act, ch);
+                if (!rawCh.isBlank()) {
+                    operandToSlot.putIfAbsent(rawCh.trim().toUpperCase(), dty);
+                    slotToOperand.putIfAbsent(dty, rawCh.trim().toUpperCase());
+                }
+                writeWord(out, NativeMaraVm.OP_IO_PWM, pwmFlags, enSlot, act, spec.dioNum());
                 writeU16(out, frq);
                 writeU16(out, dty);
             }
@@ -1112,6 +1119,15 @@ public final class MflwEmitter {
                     writeWord(out, NativeMaraVm.OP_IO_WRITE, NativeMaraVm.IO_DO, NativeMaraVm.SLOT_ALWAYS_ENABLED, parseIoChannel(u), slotId);
                 } else if (u.startsWith("AO")) {
                     writeWord(out, NativeMaraVm.OP_IO_WRITE, NativeMaraVm.IO_AO, NativeMaraVm.SLOT_ALWAYS_ENABLED, parseIoChannel(u), slotId);
+                } else if (u.startsWith("PWM") || u.startsWith("SOFTPWM")) {
+                    var spec = cz.maramat.model.TargetPinMap.parsePwmChannel(u, u.startsWith("SOFTPWM"));
+                    int pwmFlags = NativeMaraVm.PWM_FLAG_DIRECT_DIO | (spec.softPwm() ? NativeMaraVm.PWM_FLAG_SOFT : 0);
+                    int frqSlot = allocSlot(DataType.INT);
+                    addInitEntry(frqSlot, DataType.INT, spec.softPwm() ? "2" : "1000");
+                    int actSlot = allocSlot(DataType.BOOL);
+                    writeWord(out, NativeMaraVm.OP_IO_PWM, pwmFlags, NativeMaraVm.SLOT_ALWAYS_ENABLED, actSlot, spec.dioNum());
+                    writeU16(out, frqSlot);
+                    writeU16(out, slotId);
                 }
             }
 
@@ -1336,6 +1352,15 @@ public final class MflwEmitter {
             writeWord(out, NativeMaraVm.OP_IO_WRITE, NativeMaraVm.IO_DO, enSlot, parseIoChannel(u), srcSlot);
         } else if (u.startsWith("AO")) {
             writeWord(out, NativeMaraVm.OP_IO_WRITE, NativeMaraVm.IO_AO, enSlot, parseIoChannel(u), srcSlot);
+        } else if (u.startsWith("PWM") || u.startsWith("SOFTPWM")) {
+            var spec = cz.maramat.model.TargetPinMap.parsePwmChannel(u, u.startsWith("SOFTPWM"));
+            int pwmFlags = NativeMaraVm.PWM_FLAG_DIRECT_DIO | (spec.softPwm() ? NativeMaraVm.PWM_FLAG_SOFT : 0);
+            int frqSlot = allocSlot(DataType.INT);
+            addInitEntry(frqSlot, DataType.INT, spec.softPwm() ? "2" : "1000");
+            int actSlot = allocSlot(DataType.BOOL);
+            writeWord(out, NativeMaraVm.OP_IO_PWM, pwmFlags, enSlot, actSlot, spec.dioNum());
+            writeU16(out, frqSlot);
+            writeU16(out, srcSlot);
         }
     }
 

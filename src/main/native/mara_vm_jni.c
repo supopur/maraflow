@@ -9,7 +9,7 @@
 #define SIM_MAX_DIO 32U
 #define SIM_MAX_AI  8U
 #define SIM_MAX_AO  8U
-#define SIM_MAX_PWM 16U
+#define SIM_MAX_PWM 32U
 
 typedef struct {
     VmInstance_t vm;
@@ -17,7 +17,7 @@ typedef struct {
     uint8_t      doOut[SIM_MAX_DIO];
     int32_t      ai[SIM_MAX_AI];
     int32_t      ao[SIM_MAX_AO];
-    int32_t      pwmFreq[SIM_MAX_PWM];
+    float        pwmFreq[SIM_MAX_PWM];
     float        pwmDuty[SIM_MAX_PWM];
 } NativeVmCtx_t;
 
@@ -57,14 +57,30 @@ static void sim_ao_write(uint16_t channel, int32_t val)
     g_tls_ctx->ao[channel] = val;
 }
 
-static uint8_t sim_pwm_set(uint16_t channel, int32_t freq_hz, float dutyPct)
+static uint8_t sim_pwm_set(uint16_t channel, uint8_t modeFlags, float freqHz, float dutyPct, uint8_t enabled)
 {
-    if (g_tls_ctx == NULL || channel >= SIM_MAX_PWM) {
+    static const uint8_t kLegacyPwmToDio[8] = {4U, 5U, 6U, 7U, 9U, 10U, 11U, 12U};
+    if (g_tls_ctx == NULL) {
         return 0U;
     }
-    g_tls_ctx->pwmFreq[channel] = freq_hz;
-    g_tls_ctx->pwmDuty[channel] = dutyPct;
-    return (dutyPct > 0.0f) ? 1U : 0U;
+    uint16_t dioNum = channel;
+    if ((modeFlags & VM_PWM_FLAG_DIRECT_DIO) == 0U && channel < 8U) {
+        dioNum = kLegacyPwmToDio[channel];
+    }
+    if (dioNum >= SIM_MAX_PWM) {
+        return 0U;
+    }
+    if (enabled == 0U || freqHz <= 0.0f) {
+        g_tls_ctx->pwmFreq[dioNum] = 0.0f;
+        g_tls_ctx->pwmDuty[dioNum] = 0.0f;
+        return 0U;
+    }
+    float clamped = dutyPct;
+    if (clamped < 0.0f)        { clamped = 0.0f; }
+    else if (clamped > 100.0f) { clamped = 100.0f; }
+    g_tls_ctx->pwmFreq[dioNum] = freqHz;
+    g_tls_ctx->pwmDuty[dioNum] = clamped;
+    return (clamped > 0.0f) ? 1U : 0U;
 }
 
 static int32_t sim_comm_exec(uint8_t busType, uint16_t descId, int64_t txVal, int64_t *p_rxVal, int32_t *p_err)

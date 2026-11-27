@@ -263,10 +263,16 @@ public final class MaraProtClient implements Closeable {
             cfg.setRs485Mode((modeOrd >= 0 && modeOrd < modes.length) ? modes[modeOrd] : cz.maramat.model.UnitConfig.Rs485Mode.MARAPROT);
             cfg.setRs485BaudIndex(resp[49] & 0xFF);
         }
+        if (resp.length >= 84) {
+            cfg.setNtpEnabled(resp[50] != 0);
+            int ntpLen = 0;
+            while (ntpLen < 32 && resp[51 + ntpLen] != 0) ntpLen++;
+            cfg.setNtpServer(new String(resp, 51, ntpLen, StandardCharsets.UTF_8));
+        }
     }
 
     public synchronized void writeUnitConfig(cz.maramat.model.UnitConfig cfg) throws IOException {
-        byte[] req = new byte[50];
+        byte[] req = new byte[84];
         byte[] nameBytes = cfg.getUnitName().getBytes(StandardCharsets.UTF_8);
         System.arraycopy(nameBytes, 0, req, 0, Math.min(nameBytes.length, 15));
         req[16] = (byte) (cfg.getStationId() & 0xFF);
@@ -286,9 +292,14 @@ public final class MaraProtClient implements Closeable {
         if (pw != null && !pw.isEmpty()) {
             byte[] pwBytes = pw.getBytes(StandardCharsets.UTF_8);
             System.arraycopy(pwBytes, 0, req, 38, Math.min(pwBytes.length, 10));
+        } else {
+            req[83] = 0x01; // Explicit clearPassword flag
         }
         req[48] = (byte) (cfg.getRs485Mode().ordinal() & 0xFF);
         req[49] = (byte) (cfg.getRs485BaudIndex() & 0xFF);
+        req[50] = (byte) (cfg.isNtpEnabled() ? 1 : 0);
+        byte[] ntpBytes = cfg.getNtpServer().getBytes(StandardCharsets.UTF_8);
+        System.arraycopy(ntpBytes, 0, req, 51, Math.min(ntpBytes.length, 31));
         transceive(OP_UNIT_CONFIG_SET, req, 1500);
     }
 

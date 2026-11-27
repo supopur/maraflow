@@ -101,7 +101,7 @@ public class UnitConfig {
         public ModbusSlaveEntry(ModbusTable table, int modbusAddr, String targetRef, boolean readOnly) {
             this.table = table == null ? ModbusTable.HOLDING_REGISTER : table;
             this.modbusAddr = Math.clamp(modbusAddr, 0, 65535);
-            this.targetRef = (targetRef == null || targetRef.isBlank()) ? "DI0" : targetRef.trim();
+            this.targetRef = (targetRef == null || targetRef.isBlank()) ? "DI2" : targetRef.trim();
             this.readOnly = readOnly;
         }
 
@@ -117,7 +117,7 @@ public class UnitConfig {
 
         public String getTargetRef() { return targetRef; }
         public void setTargetRef(String targetRef) {
-            this.targetRef = (targetRef == null || targetRef.isBlank()) ? "DI0" : targetRef.trim();
+            this.targetRef = (targetRef == null || targetRef.isBlank()) ? "DI2" : targetRef.trim();
         }
 
         public boolean isReadOnly() { return readOnly; }
@@ -143,6 +143,8 @@ public class UnitConfig {
     private Rs485Mode rs485Mode = Rs485Mode.MARAPROT;
     private int rs485BaudRate = 115200;
     private String accessPassword = "admin";
+    private boolean ntpEnabled = false;
+    private String ntpServer = "pool.ntp.org";
     private final List<ModbusSlaveEntry> modbusSlaveMap = new ArrayList<>();
 
     public String getUnitName() { return unitName; }
@@ -203,6 +205,14 @@ public class UnitConfig {
     public String getAccessPassword() { return accessPassword; }
     public void setAccessPassword(String accessPassword) {
         this.accessPassword = accessPassword == null ? "" : accessPassword;
+    }
+
+    public boolean isNtpEnabled() { return ntpEnabled; }
+    public void setNtpEnabled(boolean ntpEnabled) { this.ntpEnabled = ntpEnabled; }
+
+    public String getNtpServer() { return ntpServer; }
+    public void setNtpServer(String ntpServer) {
+        this.ntpServer = (ntpServer == null || ntpServer.isBlank()) ? "pool.ntp.org" : ntpServer.trim();
     }
 
     public Rs485Mode getRs485Mode() { return rs485Mode; }

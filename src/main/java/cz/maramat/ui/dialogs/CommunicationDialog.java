@@ -173,11 +173,13 @@ public class CommunicationDialog extends JDialog {
                 client.close();
             } else if (mode == Mode.UNIT_CONFIG) {
                 client.getInfo();
+                checkAndPromptRtcDrift(client);
                 client.readUnitConfig(project.getUnitConfig());
                 try { client.readModbusMap(project.getUnitConfig()); } catch (Exception ignored) {}
                 this.connectedClient = client;
             } else {
                 client.getInfo();
+                checkAndPromptRtcDrift(client);
                 this.compiledProgram = BytecodeCompiler.compileProgram(project);
                 this.connectedClient = client;
             }
@@ -395,11 +397,13 @@ public class CommunicationDialog extends JDialog {
                 client.close();
             } else if (mode == Mode.UNIT_CONFIG) {
                 client.getInfo();
+                checkAndPromptRtcDrift(client);
                 client.readUnitConfig(project.getUnitConfig());
                 try { client.readModbusMap(project.getUnitConfig()); } catch (Exception ignored) {}
                 this.connectedClient = client;
             } else {
                 client.getInfo();
+                checkAndPromptRtcDrift(client);
                 this.compiledProgram = BytecodeCompiler.compileProgram(project);
                 this.connectedClient = client;
             }
@@ -414,6 +418,60 @@ public class CommunicationDialog extends JDialog {
                     JOptionPane.ERROR_MESSAGE
             );
         }
+    }
+
+    private void checkAndPromptRtcDrift(MaraProtClient client) {
+        try {
+            long plcSec = client.getRtcUnixSec();
+            long pcSec = java.time.Instant.now().getEpochSecond();
+            long diff = pcSec - plcSec;
+            long absDiff = Math.abs(diff);
+            if (absDiff <= 30L) {
+                return;
+            }
+            String formatted = formatDurationSeconds(absDiff);
+            String direction = (diff > 0L) ? "behind PC clock" : "ahead of PC clock";
+            final boolean[] shouldSync = {false};
+            Runnable prompt = () -> {
+                Object[] options = {"Sync PLC Clock", "Don't Sync"};
+                int choice = JOptionPane.showOptionDialog(
+                        this,
+                        "PLC RTC differs from PC clock by " + formatted + " (" + direction + ").\n"
+                                + "Do you want to synchronize the PLC clock to this PC?",
+                        "PLC Clock Drift Detected",
+                        JOptionPane.YES_NO_OPTION,
+                        JOptionPane.WARNING_MESSAGE,
+                        null,
+                        options,
+                        options[0]
+                );
+                shouldSync[0] = (choice == 0);
+            };
+            if (SwingUtilities.isEventDispatchThread()) {
+                prompt.run();
+            } else {
+                SwingUtilities.invokeAndWait(prompt);
+            }
+            if (shouldSync[0]) {
+                client.setRtcUnixSec(java.time.Instant.now().getEpochSecond());
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private static String formatDurationSeconds(long totalSec) {
+        long days = totalSec / 86400L;
+        long rem = totalSec % 86400L;
+        long hrs = rem / 3600L;
+        rem %= 3600L;
+        long mins = rem / 60L;
+        long secs = rem % 60L;
+        StringBuilder sb = new StringBuilder();
+        if (days > 0) sb.append(days).append("d ");
+        if (hrs > 0 || days > 0) sb.append(hrs).append("h ");
+        if (mins > 0 || hrs > 0 || days > 0) sb.append(mins).append("m ");
+        sb.append(secs).append("s");
+        return sb.toString();
     }
 
     private void executeUploadWithProgress(MaraProtClient client, String password) {
@@ -443,6 +501,7 @@ public class CommunicationDialog extends JDialog {
                 client.authenticate(password);
                 SwingUtilities.invokeLater(() -> statusLbl.setText("Uploading bytecode (" + image.length + " B)..."));
                 client.getInfo();
+                checkAndPromptRtcDrift(client);
                 client.uploadImage(image, true, pct -> {
                     int sent = (int) ((pct / 100.0) * image.length);
                     publish(new int[]{pct, sent});

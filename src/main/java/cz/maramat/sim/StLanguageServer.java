@@ -479,39 +479,40 @@ public final class StLanguageServer {
     }
 
     private static void addHardwareIoCompletions(List<CompletionItem> items, String prefix) {
-        // Digital Inputs DI0..DI15
-        for (int i = 0; i < 16; i++) {
-            String name = "DI" + i;
+        for (int n : cz.maramat.model.TargetPinMap.VALID_DIO_NUMBERS) {
+            String name = "DI" + n;
             if (matchesPrefix(name, prefix)) {
-                items.add(new CompletionItem(name, name, CompletionKind.HARDWARE_IO, "BOOL (Opto 24V)", "Digital Input Pin " + i));
+                items.add(new CompletionItem(name, name, CompletionKind.HARDWARE_IO, "BOOL", "Digital Input DI" + n));
             }
         }
-        // Digital Outputs DO0..DO15
-        for (int i = 0; i < 16; i++) {
-            String name = "DO" + i;
+        for (int n : cz.maramat.model.TargetPinMap.VALID_DIO_NUMBERS) {
+            String name = "DO" + n;
             if (matchesPrefix(name, prefix)) {
-                items.add(new CompletionItem(name, name, CompletionKind.HARDWARE_IO, "BOOL (Relay/SSR)", "Digital Output Pin " + i));
+                items.add(new CompletionItem(name, name, CompletionKind.HARDWARE_IO, "BOOL", "Digital Output DO" + n));
             }
         }
-        // Analog Inputs AI0..AI7
-        for (int i = 0; i < 8; i++) {
+        for (int i = 0; i < cz.maramat.model.TargetPinMap.AI_COUNT; i++) {
             String name = "AI" + i;
             if (matchesPrefix(name, prefix)) {
-                items.add(new CompletionItem(name, name, CompletionKind.HARDWARE_IO, "REAL (0-10V / 4-20mA)", "Analog Input ADC Channel " + i));
+                items.add(new CompletionItem(name, name, CompletionKind.HARDWARE_IO, "INT", "12-bit ADC AI" + i));
             }
         }
-        // Analog Outputs AO0..AO3
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < cz.maramat.model.TargetPinMap.AO_COUNT; i++) {
             String name = "AO" + i;
             if (matchesPrefix(name, prefix)) {
-                items.add(new CompletionItem(name, name, CompletionKind.HARDWARE_IO, "REAL (0-10V DAC)", "Analog Output DAC Channel " + i));
+                items.add(new CompletionItem(name, name, CompletionKind.HARDWARE_IO, "INT", "12-bit DAC AO" + i));
             }
         }
-        // PWM Outputs PWM0..PWM3
-        for (int i = 0; i < 4; i++) {
-            String name = "PWM" + i;
+        for (int n : cz.maramat.model.TargetPinMap.HW_PWM_DIO_NUMBERS) {
+            String name = "PWM" + n;
             if (matchesPrefix(name, prefix)) {
-                items.add(new CompletionItem(name, name, CompletionKind.HARDWARE_IO, "REAL (0-100% Duty)", "PWM Output Timer Channel " + i));
+                items.add(new CompletionItem(name, name, CompletionKind.HARDWARE_IO, "REAL", "HW PWM DO" + n));
+            }
+        }
+        for (int n : cz.maramat.model.TargetPinMap.VALID_DIO_NUMBERS) {
+            String name = "SOFTPWM" + n;
+            if (matchesPrefix(name, prefix)) {
+                items.add(new CompletionItem(name, name, CompletionKind.HARDWARE_IO, "REAL", "SoftPWM DO" + n));
             }
         }
         // Memory Bits M0..M15

@@ -97,6 +97,9 @@ public final class NativeMaraVm implements AutoCloseable {
     public static final int IO_AI = 2;
     public static final int IO_AO = 3;
 
+    public static final int PWM_FLAG_SOFT = 0x01;
+    public static final int PWM_FLAG_DIRECT_DIO = 0x02;
+
     public static final int COMM_TMP75 = 1;
     public static final int COMM_DS18B20 = 2;
     public static final int COMM_CH455G = 3;

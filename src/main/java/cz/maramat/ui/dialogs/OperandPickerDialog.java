@@ -92,30 +92,33 @@ public class OperandPickerDialog extends JDialog {
             }
         }
 
-        // 2. Hardware Digital Inputs / Outputs (F407PLC DIO2..DIO7, DIO9..DIO27)
-        int[] dioChannels = {2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27};
-        for (int ch : dioChannels) {
-            allEntries.add(new OperandEntry("DI" + ch, "Hardware DI", DataType.BOOL, "Hardware Digital Input DIO" + ch + " (" + platform + ")"));
+        // 2. Hardware Digital Inputs / Outputs (Duino - S)
+        for (int ch : cz.maramat.model.TargetPinMap.VALID_DIO_NUMBERS) {
+            allEntries.add(new OperandEntry("DI" + ch, "Hardware DI", DataType.BOOL, "Digital Input DI" + ch));
         }
-        for (int ch : dioChannels) {
-            allEntries.add(new OperandEntry("DO" + ch, "Hardware DO", DataType.BOOL, "Hardware Digital Output DIO" + ch + " (" + platform + ")"));
+        for (int ch : cz.maramat.model.TargetPinMap.VALID_DIO_NUMBERS) {
+            allEntries.add(new OperandEntry("DO" + ch, "Hardware DO", DataType.BOOL, "Digital Output DO" + ch));
         }
 
         // 4. Memory Bits / Internal Relays (M0..M31)
         for (int i = 0; i < 32; i++) {
-            allEntries.add(new OperandEntry("M" + i, "Memory Bits (M)", DataType.BOOL, "Internal Boolean Relay / Marker M" + i));
+            allEntries.add(new OperandEntry("M" + i, "Memory Bits", DataType.BOOL, "Internal Boolean M" + i));
         }
 
         // 5. Hardware Analog Inputs / Outputs / PWM
-        for (int i = 0; i < 4; i++) {
-            allEntries.add(new OperandEntry("AI" + i, "Hardware AI/AO", DataType.INT, "12-bit ADC Analog Input AI" + i + " (0..4095)"));
+        for (int i = 0; i < cz.maramat.model.TargetPinMap.AI_COUNT; i++) {
+            allEntries.add(new OperandEntry("AI" + i, "Hardware AI/AO", DataType.INT, "12-bit ADC AI" + i + " (0..4095)"));
         }
-        for (int i = 0; i < 2; i++) {
-            allEntries.add(new OperandEntry("AO" + i, "Hardware AI/AO", DataType.INT, "12-bit DAC Analog Output AO" + i + " (0..4095)"));
+        for (int i = 0; i < cz.maramat.model.TargetPinMap.AO_COUNT; i++) {
+            allEntries.add(new OperandEntry("AO" + i, "Hardware AI/AO", DataType.INT, "12-bit DAC AO" + i + " (0..4095)"));
         }
-        int[] pwmDios = {4, 5, 6, 7, 9, 10, 11, 12};
-        for (int i = 0; i < pwmDios.length; i++) {
-            allEntries.add(new OperandEntry("PWM" + i, "Hardware AI/AO", DataType.INT, "Timer PWM Output PWM" + i + " (DIO" + pwmDios[i] + ")"));
+        for (int dio : cz.maramat.model.TargetPinMap.HW_PWM_DIO_NUMBERS) {
+            allEntries.add(new OperandEntry("PWM" + dio, "Hardware PWM", DataType.FLOAT,
+                    "HW PWM on DO" + dio + " (" + cz.maramat.model.TargetPinMap.timerBankForDio(dio) + ")"));
+        }
+        for (int dio : cz.maramat.model.TargetPinMap.VALID_DIO_NUMBERS) {
+            allEntries.add(new OperandEntry("SOFTPWM" + dio, "Software PWM", DataType.FLOAT,
+                    "SoftPWM on DO" + dio));
         }
 
         // 6. Virtual Numeric Registers (shared with ReadReg / WriteReg)

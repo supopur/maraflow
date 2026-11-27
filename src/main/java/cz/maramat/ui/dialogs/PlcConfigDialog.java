@@ -61,6 +61,8 @@ public class PlcConfigDialog extends JDialog {
     private JComboBox<UnitConfig.BootMode> bootModeCombo;
     private JCheckBox safeOutputsCheck;
     private JCheckBox watchdogCheck;
+    private JCheckBox ntpEnabledCheck;
+    private JTextField ntpServerField;
     private JComboBox<UnitConfig.Rs485Mode> rs485ModeCombo;
     private JComboBox<Integer> rs485BaudCombo;
     private JPasswordField accessPassField;
@@ -77,17 +79,9 @@ public class PlcConfigDialog extends JDialog {
 
     private static final String[] TARGET_PLATFORMS = {"Duino - S"};
 
-    private static final String[] DI_CHANNELS = {
-            "DI0", "DI1", "DI2", "DI3", "DI4", "DI5", "DI6", "DI7",
-            "DI8", "DI9", "DI10", "DI11", "DI12", "DI13", "DI14", "DI15"
-    };
+    private static final String[] DI_CHANNELS = cz.maramat.model.TargetPinMap.diChannels();
 
-    private static final String[] DO_CHANNELS = {
-            "None", "DO0", "DO1", "DO2", "DO3", "DO4", "DO5", "DO6", "DO7",
-            "DO8", "DO9", "DO10", "DO11", "DO12", "DO13", "DO14", "DO15",
-            "DO16", "DO17", "DO18", "DO19", "DO20", "DO21", "DO22", "DO23",
-            "DO24", "DO25", "DO26", "DO27"
-    };
+    private static final String[] DO_CHANNELS = cz.maramat.model.TargetPinMap.doChannelsWithNone();
 
     private static final String[] POLARITY_OPTIONS = {
             "Active Low",
@@ -214,6 +208,16 @@ public class PlcConfigDialog extends JDialog {
         addRow(netPanel, g2, 2, "Subnet Mask:", subnetMaskField);
         addRow(netPanel, g2, 3, "Gateway:", gatewayField);
         addRow(netPanel, g2, 4, "MaraProt TCP Port:", tcpPortField);
+        ntpEnabledCheck = new JCheckBox("Enable NTP Clock Sync", ucfg.isNtpEnabled());
+        ntpServerField = new JTextField(ucfg.getNtpServer(), 18);
+        ntpServerField.setEnabled(ucfg.isNtpEnabled());
+        ntpEnabledCheck.addActionListener(e -> ntpServerField.setEnabled(ntpEnabledCheck.isSelected()));
+        g2.gridx = 0;
+        g2.gridy = 5;
+        g2.gridwidth = 2;
+        netPanel.add(ntpEnabledCheck, g2);
+        g2.gridwidth = 1;
+        addRow(netPanel, g2, 6, "NTP Server:", ntpServerField);
         rootGc.gridy = 1;
         container.add(netPanel, rootGc);
 
@@ -428,6 +432,8 @@ public class PlcConfigDialog extends JDialog {
         ucfg.setSubnetMask(subnetMaskField.getText());
         ucfg.setGateway(gatewayField.getText());
         ucfg.setTcpPort(parseIntOrDefault(tcpPortField.getText(), ucfg.getTcpPort()));
+        ucfg.setNtpEnabled(ntpEnabledCheck.isSelected());
+        ucfg.setNtpServer(ntpServerField.getText());
         ucfg.setRunOutputPin(String.valueOf(runOutCombo.getSelectedItem()));
         ucfg.setFaultOutputPin(String.valueOf(faultOutCombo.getSelectedItem()));
         ucfg.setEstopOutputPin(String.valueOf(estopOutCombo.getSelectedItem()));
