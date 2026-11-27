@@ -1199,6 +1199,12 @@ public class SimulationEngine {
                 if (!b.getOutputs().isEmpty()) {
                     b.getOutputs().getFirst().setRuntimeValue(0.0);
                 }
+            } else if ("Math.PID".equals(defId)) {
+                b.setPrevTriggerState(false);
+                b.setInternalState1(0.0);
+                for (int oi = 0; oi < b.getOutputs().size(); oi++) {
+                    b.getOutputs().get(oi).setRuntimeValue(0.0);
+                }
             }
             return;
         }
@@ -1497,22 +1503,92 @@ public class SimulationEngine {
                 outs.getFirst().setRuntimeValue(DataType.convertValue(scaled, DataType.FLOAT, outs.getFirst().getDataType()));
             }
             case "Math.PID" -> {
-                double pv = ins.size() > 1 ? ins.get(1).getRuntimeValue() : 0.0;
-                double sp = ins.size() > 2 ? ins.get(2).getRuntimeValue() : 0.0;
-                double kp = ins.size() > 3 ? ins.get(3).getRuntimeValue() : 1.0;
-                double ki = ins.size() > 4 ? ins.get(4).getRuntimeValue() : 0.0;
-                double kd = ins.size() > 5 ? ins.get(5).getRuntimeValue() : 0.0;
-                boolean rst = ins.size() > 6 && ins.get(6).getRuntimeValue() != 0.0;
-                double dtSec = Math.max(0.001, dtMs / 1000.0);
-                double err = sp - pv;
-                double integral = rst ? 0.0 : (b.getInternalState1() + err * dtSec);
-                double prevErr = rst ? err : b.getInternalState2();
-                double deriv = (err - prevErr) / dtSec;
-                b.setInternalState1(integral);
-                b.setInternalState2(err);
-                if (!outs.isEmpty()) {
-                    outs.getFirst().setRuntimeValue(kp * err + ki * integral + kd * deriv);
+                double pv = findInputVal(ins, "PV", 0.0);
+                double sp = findInputVal(ins, "SP", 0.0);
+                double kp = findInputVal(ins, "Kp", 1.0);
+                double ki = findInputVal(ins, "Ki", 0.0);
+                double kd = findInputVal(ins, "Kd", 0.0);
+                boolean man = findInputVal(ins, "Man", 0.0) != 0.0;
+                double manOut = findInputVal(ins, "ManOut", 0.0);
+                double defMin = parseDoubleOr(b.getCustomProperties().get("OutMin"), 0.0);
+                double defMax = parseDoubleOr(b.getCustomProperties().get("OutMax"), 100.0);
+                double minRaw = findInputVal(ins, "OutMin", defMin);
+                double maxRaw = findInputVal(ins, "OutMax", defMax);
+                double lo = Math.min(minRaw, maxRaw);
+                double hi = Math.max(minRaw, maxRaw);
+                double ff = findInputVal(ins, "FF", 0.0);
+                boolean rst = findInputVal(ins, "Rst", 0.0) != 0.0;
+
+                boolean direct = b.getCustomProperties().getOrDefault("Action", "Reverse").startsWith("Direct");
+                boolean isa = b.getCustomProperties().getOrDefault("GainForm", "Parallel").startsWith("ISA");
+                boolean derivOnErr = b.getCustomProperties().getOrDefault("DerivSource", "On Measurement").contains("Error");
+                double tfSec = Math.max(0.0, parseDoubleOr(b.getCustomProperties().get("DerivFilterTf"), 0.05));
+                double deadband = Math.max(0.0, parseDoubleOr(b.getCustomProperties().get("Deadband"), 0.0));
+                double dtSec = Math.max(0.0005, dtMs / 1000.0);
+
+                if (rst) {
+                    b.setInternalState1(0.0);
+                    b.setInternalState2(derivOnErr ? 0.0 : pv);
+                    b.setPrevTriggerState(true);
+                    double outZ = Math.max(lo, Math.min(hi, ff));
+                    if (outs.size() > 0) outs.get(0).setRuntimeValue(outZ);
+                    if (outs.size() > 1) outs.get(1).setRuntimeValue(0.0);
+                    if (outs.size() > 2) outs.get(2).setRuntimeValue((outZ <= lo || outZ >= hi) ? 1.0 : 0.0);
+                    break;
                 }
+
+                double rawErr = direct ? (pv - sp) : (sp - pv);
+                double effErr = rawErr;
+                if (deadband > 0.0) {
+                    if (Math.abs(rawErr) <= deadband) {
+                        effErr = 0.0;
+                    } else {
+                        effErr = rawErr > 0.0 ? (rawErr - deadband) : (rawErr + deadband);
+                    }
+                }
+                double kiEff = isa ? (ki > 1e-6 ? kp / ki : 0.0) : ki;
+                double kdEff = isa ? (kp * kd) : kd;
+
+                if (!b.isPrevTriggerState()) {
+                    b.setInternalState2(derivOnErr ? effErr : pv);
+                    b.setInternalState1(Math.max(lo, Math.min(hi, b.getInternalState1())));
+                    b.setPrevTriggerState(true);
+                }
+
+                double pTerm = kp * effErr;
+                double outVal;
+                boolean saturated;
+                if (man) {
+                    outVal = Math.max(lo, Math.min(hi, manOut));
+                    double iTrack = Math.max(lo - pTerm - ff, Math.min(hi - pTerm - ff, outVal - pTerm - ff));
+                    b.setInternalState1(iTrack);
+                    b.setInternalState2(derivOnErr ? effErr : pv);
+                    saturated = (manOut <= lo || manOut >= hi);
+                } else {
+                    double prevSample = b.getInternalState2();
+                    double delta = derivOnErr ? (effErr - prevSample) : -(pv - prevSample);
+                    double dTerm = (tfSec > 1e-5) ? ((kdEff * delta) / (tfSec + dtSec)) : ((kdEff * delta) / dtSec);
+                    b.setInternalState2(derivOnErr ? effErr : pv);
+
+                    double iTerm = b.getInternalState1();
+                    if (kiEff == 0.0) {
+                        iTerm = 0.0;
+                    } else {
+                        double iCand = iTerm + kiEff * effErr * dtSec;
+                        double unsat = pTerm + iCand + dTerm + ff;
+                        if (!((unsat > hi && effErr > 0.0) || (unsat < lo && effErr < 0.0))) {
+                            iTerm = Math.max(lo - pTerm - ff, Math.min(hi - pTerm - ff, iCand));
+                        }
+                    }
+                    b.setInternalState1(iTerm);
+                    double rawOut = pTerm + iTerm + dTerm + ff;
+                    outVal = Math.max(lo, Math.min(hi, rawOut));
+                    saturated = (rawOut <= lo || rawOut >= hi);
+                }
+
+                if (outs.size() > 0) outs.get(0).setRuntimeValue(outVal);
+                if (outs.size() > 1) outs.get(1).setRuntimeValue(rawErr);
+                if (outs.size() > 2) outs.get(2).setRuntimeValue(saturated ? 1.0 : 0.0);
             }
             case "Main.Comparators.EQ" -> outs.getFirst().setRuntimeValue(Math.abs(ins.get(1).getRuntimeValue() - ins.get(2).getRuntimeValue()) < 1e-6 ? 1.0 : 0.0);
             case "Main.Comparators.NE" -> outs.getFirst().setRuntimeValue(Math.abs(ins.get(1).getRuntimeValue() - ins.get(2).getRuntimeValue()) >= 1e-6 ? 1.0 : 0.0);
@@ -1813,10 +1889,31 @@ public class SimulationEngine {
         }
     }
 
+    private static double findInputVal(List<PinInstance> ins, String shortName, double defVal) {
+        for (PinInstance p : ins) {
+            if (p.getShortName().equals(shortName)) {
+                double v = p.getRuntimeValue();
+                return (Double.isNaN(v) || Double.isInfinite(v)) ? defVal : v;
+            }
+        }
+        return defVal;
+    }
+
+    private static double parseDoubleOr(String raw, double defVal) {
+        if (raw == null || raw.isBlank()) return defVal;
+        try {
+            double v = Double.parseDouble(raw.trim());
+            return (Double.isNaN(v) || Double.isInfinite(v)) ? defVal : v;
+        } catch (NumberFormatException e) {
+            return defVal;
+        }
+    }
+
     private void evaluateInterruptBlock(Project project, BlockInstance b, List<PinInstance> ins, List<PinInstance> outs) {
-        String source = b.getCustomProperties().getOrDefault("InterruptSource", "TIM_IC1");
+        String source = b.getCustomProperties().getOrDefault("InterruptSource", "DI2").trim().toUpperCase();
+        if (source.startsWith("EXTI_")) source = source.substring("EXTI_".length()).trim();
         String edgeMode = b.getCustomProperties().getOrDefault("TriggerEdge", "RISING");
-        String capMode = b.getCustomProperties().getOrDefault("CaptureMode", "PULSE_WIDTH_US");
+        String capMode = b.getCustomProperties().getOrDefault("CaptureMode", "Pulse Width (us)");
         String latchPolicy = b.getCustomProperties().getOrDefault("LatchPolicy", "HOLD_FIRST_UNTIL_RST");
         String simPulseRaw = b.getCustomProperties().getOrDefault("SimPulseValue", "1160");
 
@@ -1838,9 +1935,9 @@ public class SimulationEngine {
             eventTriggered = true;
         }
 
-        // Also check EXTI_DI0..DI7 edge transition
-        if (source.startsWith("EXTI_DI")) {
-            String diChannel = source.substring("EXTI_".length()).trim();
+        // Check DIx edge transition
+        if (source.startsWith("DI")) {
+            String diChannel = source;
             boolean curHigh = getOperandValue(project, diChannel) != 0.0;
             boolean prevHigh = b.isPrevTriggerState();
             b.setPrevTriggerState(curHigh);
@@ -1850,7 +1947,7 @@ public class SimulationEngine {
                     || ("FALLING".equalsIgnoreCase(edgeMode) && falling)
                     || ("BOTH".equalsIgnoreCase(edgeMode) && (rising || falling))) {
                 eventTriggered = true;
-                if (capMode.startsWith("GPIO_STATE")) {
+                if (capMode.toUpperCase().contains("GPIO")) {
                     capturedValue = curHigh ? 1.0 : 0.0;
                 }
             }
@@ -1858,7 +1955,7 @@ public class SimulationEngine {
 
         boolean alreadyLatched = b.getInternalState2() >= 0.5;
         if (eventTriggered) {
-            if ("EDGE_COUNT".equalsIgnoreCase(capMode)) {
+            if (capMode.toUpperCase().contains("EDGE")) {
                 double nextCount = b.getInternalState1() + 1.0;
                 b.setInternalState1(nextCount);
                 b.setInternalState2(1.0);

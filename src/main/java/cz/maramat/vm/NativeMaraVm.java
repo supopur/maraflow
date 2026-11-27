@@ -65,6 +65,7 @@ public final class NativeMaraVm implements AutoCloseable {
     public static final int OP_LOWPASS = 0x31;
     public static final int OP_MOVING_AVG = 0x32;
     public static final int OP_DEBOUNCE = 0x33;
+    public static final int OP_PID_EX = 0x34;
     public static final int OP_RET_READ = 0x36;
     public static final int OP_RET_WRITE = 0x37;
     public static final int OP_ARRAY_READ = 0x38;

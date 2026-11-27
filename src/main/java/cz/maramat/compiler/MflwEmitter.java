@@ -35,6 +35,7 @@ public final class MflwEmitter {
     private final int[] nextSlotIndex = new int[4];
     private int nextStateIdx = 0;
     private int nextMovAvgIdx = 0;
+    private int nextPidIdx = 0;
     private final Map<String, Integer> arrayNameToIdx = new LinkedHashMap<>();
     private final Map<String, Integer> regNameToSlot = new LinkedHashMap<>();
     private final Map<String, Integer> operandToSlot = new LinkedHashMap<>();
@@ -392,21 +393,66 @@ public final class MflwEmitter {
                 writeU16(out, 0);
             }
             case "Math.PID" -> {
-                int dst = blockPinSlot.getOrDefault(b.getId() + ":OUT:0", 0);
-                int pv = inSlotAt(inSlots, firstArg);
-                int sp = inSlotAt(inSlots, firstArg + 1);
-                int kp = inSlotAt(inSlots, firstArg + 2);
-                int ki = inSlotAt(inSlots, firstArg + 3);
-                int kd = inSlotAt(inSlots, firstArg + 4);
-                int rst = inSlotAt(inSlots, firstArg + 5);
-                int stIdx = nextStateIdx++;
-                writeWord(out, NativeMaraVm.OP_PID, 0, enSlot, dst, pv);
-                writeU16(out, sp);
-                writeU16(out, kp);
-                writeU16(out, ki);
-                writeU16(out, kd);
-                writeU16(out, rst);
-                writeU16(out, stIdx);
+                int outSlot = blockPinSlot.getOrDefault(b.getId() + ":OUT:0", 0);
+                int errSlot = blockPinSlot.getOrDefault(b.getId() + ":OUT:1", NativeMaraVm.SLOT_ALWAYS_ENABLED);
+                int limSlot = blockPinSlot.getOrDefault(b.getId() + ":OUT:2", NativeMaraVm.SLOT_ALWAYS_ENABLED);
+
+                int pvSlot = findInputSlotByShortName(b, inSlots, "PV");
+                int spSlot = findInputSlotByShortName(b, inSlots, "SP");
+                int kpSlot = findInputSlotByShortName(b, inSlots, "Kp");
+                int kiSlot = findInputSlotByShortName(b, inSlots, "Ki");
+                int kdSlot = findInputSlotByShortName(b, inSlots, "Kd");
+                int rstSlot = findInputSlotByShortName(b, inSlots, "Rst");
+
+                int manSlot = hasInputPin(b, "Man") ? findInputSlotByShortName(b, inSlots, "Man") : NativeMaraVm.SLOT_ALWAYS_ENABLED;
+                int manOutSlot = hasInputPin(b, "ManOut") ? findInputSlotByShortName(b, inSlots, "ManOut") : NativeMaraVm.SLOT_ALWAYS_ENABLED;
+                int ffSlot = hasInputPin(b, "FF") ? findInputSlotByShortName(b, inSlots, "FF") : NativeMaraVm.SLOT_ALWAYS_ENABLED;
+
+                int outMinSlot;
+                if (hasInputPin(b, "OutMin")) {
+                    outMinSlot = findInputSlotByShortName(b, inSlots, "OutMin");
+                } else {
+                    outMinSlot = allocSlot(DataType.FLOAT);
+                    addInitEntry(outMinSlot, DataType.FLOAT, b.getCustomProperties().getOrDefault("OutMin", "0"));
+                }
+                int outMaxSlot;
+                if (hasInputPin(b, "OutMax")) {
+                    outMaxSlot = findInputSlotByShortName(b, inSlots, "OutMax");
+                } else {
+                    outMaxSlot = allocSlot(DataType.FLOAT);
+                    addInitEntry(outMaxSlot, DataType.FLOAT, b.getCustomProperties().getOrDefault("OutMax", "100"));
+                }
+
+                boolean direct = b.getCustomProperties().getOrDefault("Action", "Reverse").startsWith("Direct");
+                boolean isa = b.getCustomProperties().getOrDefault("GainForm", "Parallel").startsWith("ISA");
+                boolean derivOnErr = b.getCustomProperties().getOrDefault("DerivSource", "On Measurement").contains("Error");
+                int pidFlags = (direct ? 0x01 : 0) | (isa ? 0x02 : 0) | (derivOnErr ? 0x04 : 0);
+
+                float tfSec = (float) parseDoublePropOrDefault(b.getCustomProperties().get("DerivFilterTf"), 0.05);
+                float deadband = (float) parseDoublePropOrDefault(b.getCustomProperties().get("Deadband"), 0.0);
+                int pidIdx = Math.min(nextPidIdx++, 15);
+
+                writeWord(out, NativeMaraVm.OP_PID_EX, pidFlags, enSlot, outSlot, pvSlot);
+                writeU16(out, spSlot);
+                writeU16(out, kpSlot);
+                writeU16(out, kiSlot);
+                writeU16(out, kdSlot);
+                writeU16(out, manSlot);
+                writeU16(out, manOutSlot);
+                writeU16(out, outMinSlot);
+                writeU16(out, outMaxSlot);
+                writeU16(out, ffSlot);
+                writeU16(out, rstSlot);
+                writeU16(out, errSlot);
+                writeU16(out, limSlot);
+                writeU16(out, pidIdx);
+                writeU16(out, 0);
+                int tfBits = Float.floatToRawIntBits(tfSec);
+                int dbBits = Float.floatToRawIntBits(deadband);
+                writeU16(out, tfBits & 0xFFFF);
+                writeU16(out, (tfBits >>> 16) & 0xFFFF);
+                writeU16(out, dbBits & 0xFFFF);
+                writeU16(out, (dbBits >>> 16) & 0xFFFF);
             }
             case "Main.Comparators.EQ", "Main.Comparators.NE", "Main.Comparators.GT",
                  "Main.Comparators.GE", "Main.Comparators.LT", "Main.Comparators.LE" -> {
@@ -899,15 +945,20 @@ public final class MflwEmitter {
                 writeU16(out, 0);
             }
             case "Main.Execution.Interrupt" -> {
-                String source = b.getCustomProperties().getOrDefault("InterruptSource", "TIM_IC1").trim().toUpperCase();
+                String source = b.getCustomProperties().getOrDefault("InterruptSource", "DI2").trim().toUpperCase();
+                if (source.startsWith("EXTI_")) {
+                    source = source.substring("EXTI_".length()).trim();
+                }
                 String edgeMode = b.getCustomProperties().getOrDefault("TriggerEdge", "RISING").trim().toUpperCase();
-                String capMode = b.getCustomProperties().getOrDefault("CaptureMode", "PULSE_WIDTH_US").trim().toUpperCase();
+                String capMode = b.getCustomProperties().getOrDefault("CaptureMode", "Pulse Width (us)").trim().toUpperCase();
                 String latchPolicy = b.getCustomProperties().getOrDefault("LatchPolicy", "HOLD_FIRST_UNTIL_RST").trim().toUpperCase();
-                int capBits = "EDGE_COUNT".equals(capMode) ? 1 : (capMode.startsWith("GPIO_STATE") ? 2 : 0);
+                int capBits = (capMode.contains("EDGE")) ? 1
+                        : (capMode.contains("GPIO") ? 2 : (capMode.contains("PERIOD") ? 3 : 0));
                 int edgeBits = "FALLING".equals(edgeMode) ? 1 : ("BOTH".equals(edgeMode) ? 2 : 0);
                 int latchBit = "OVERWRITE_LATEST".equals(latchPolicy) ? 1 : 0;
                 int flags = (capBits & 0x03) | ((edgeBits & 0x03) << 2) | ((latchBit & 0x01) << 4);
-                int diChan = source.startsWith("EXTI_DI") ? parseIoChannel(source) : 0xFFFF;
+                int diChan = source.startsWith("DI") ? parseIoChannel(source) : 0xFFFF;
+                int minPulseUs = parseIntPropOrDefault(b.getCustomProperties().get("MinPulseUs"), 50, 0, 65535);
                 int valS = blockPinSlot.getOrDefault(b.getId() + ":OUT:0", 0);
                 int flgS = blockPinSlot.getOrDefault(b.getId() + ":OUT:1", NativeMaraVm.SLOT_ALWAYS_ENABLED);
                 int rstS = inSlotAt(inSlots, firstArg);
@@ -916,7 +967,7 @@ public final class MflwEmitter {
                 writeU16(out, flgS);
                 writeU16(out, diChan);
                 writeU16(out, stIdx);
-                writeU16(out, 0);
+                writeU16(out, minPulseUs);
             }
             default -> {
                 if (id.startsWith("Macro.User.")) {
@@ -1450,6 +1501,18 @@ public final class MflwEmitter {
             case FLOAT -> Integer.toUnsignedLong(Float.floatToRawIntBits((float) parsed));
         };
         initEntries.add(new InitEntry(slotId, rawBits));
+    }
+
+    private static boolean hasInputPin(BlockInstance b, String shortName) {
+        for (PinInstance p : b.getInputs()) {
+            if (p.getShortName().equals(shortName)) return true;
+        }
+        return false;
+    }
+
+    private static double parseDoublePropOrDefault(String raw, double defVal) {
+        if (raw == null || raw.isBlank()) return defVal;
+        try { return Double.parseDouble(raw.trim()); } catch (NumberFormatException e) { return defVal; }
     }
 
     private static int findInputSlotByShortName(BlockInstance b, int[] inSlots, String shortName) {

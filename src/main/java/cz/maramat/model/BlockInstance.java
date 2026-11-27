@@ -130,11 +130,21 @@ public class BlockInstance {
             customProperties.put("CsPin", "PB12");
             customProperties.put("BitWidth", "8");
         } else if (definitionId.equals("Main.Execution.Interrupt")) {
-            customProperties.put("InterruptSource", "TIM_IC1");
+            customProperties.put("InterruptSource", "DI2");
             customProperties.put("TriggerEdge", "RISING");
-            customProperties.put("CaptureMode", "PULSE_WIDTH_US");
+            customProperties.put("CaptureMode", "Pulse Width (us)");
             customProperties.put("LatchPolicy", "HOLD_FIRST_UNTIL_RST");
+            customProperties.put("MinPulseUs", "50");
             customProperties.put("SimPulseValue", "1160");
+        } else if (definitionId.equals("Math.PID")) {
+            customProperties.put("PidMode", "Compact");
+            customProperties.put("Action", "Reverse (Heating)");
+            customProperties.put("GainForm", "Parallel");
+            customProperties.put("DerivSource", "On Measurement");
+            customProperties.put("OutMin", "0");
+            customProperties.put("OutMax", "100");
+            customProperties.put("DerivFilterTf", "0.05");
+            customProperties.put("Deadband", "0");
         } else if (definitionId.startsWith("Main.Execution.")) {
             customProperties.put("RegisterName", "REG_0");
             customProperties.put("TriggerMode", "Continuous (While En=1)");
@@ -209,6 +219,47 @@ public class BlockInstance {
         } else if (isOutputRef() && !inputs.isEmpty()) {
             inputs.getFirst().setDataType(dt);
         }
+    }
+
+    public void configurePidPins(String mode) {
+        if (!"Math.PID".equals(definitionId)) return;
+        boolean industrial = "Industrial".equalsIgnoreCase(mode);
+        java.util.Map<String, PinInstance> oldIn = new java.util.HashMap<>();
+        for (PinInstance p : inputs) oldIn.put(p.getShortName(), p);
+        java.util.Map<String, PinInstance> oldOut = new java.util.HashMap<>();
+        for (PinInstance p : outputs) oldOut.put(p.getShortName(), p);
+
+        inputs.clear();
+        inputs.add(preservePin(oldIn, "En", "Enable", DataType.BOOL, "1"));
+        inputs.add(preservePin(oldIn, "PV", "Process Variable", DataType.FLOAT, "0"));
+        inputs.add(preservePin(oldIn, "SP", "Setpoint", DataType.FLOAT, "0"));
+        inputs.add(preservePin(oldIn, "Kp", "Proportional Gain", DataType.FLOAT, "1"));
+        inputs.add(preservePin(oldIn, "Ki", "Integral Gain", DataType.FLOAT, "0"));
+        inputs.add(preservePin(oldIn, "Kd", "Derivative Gain", DataType.FLOAT, "0"));
+        if (industrial) {
+            inputs.add(preservePin(oldIn, "Man", "Manual Mode", DataType.BOOL, "0"));
+            inputs.add(preservePin(oldIn, "ManOut", "Manual Output", DataType.FLOAT, "0"));
+            inputs.add(preservePin(oldIn, "OutMin", "Output Min", DataType.FLOAT, customProperties.getOrDefault("OutMin", "0")));
+            inputs.add(preservePin(oldIn, "OutMax", "Output Max", DataType.FLOAT, customProperties.getOrDefault("OutMax", "100")));
+            inputs.add(preservePin(oldIn, "FF", "Feedforward", DataType.FLOAT, "0"));
+        }
+        inputs.add(preservePin(oldIn, "Rst", "Reset", DataType.BOOL, "0"));
+
+        outputs.clear();
+        outputs.add(preservePin(oldOut, "Out", "Output", DataType.FLOAT, "0"));
+        if (industrial) {
+            outputs.add(preservePin(oldOut, "Err", "Error", DataType.FLOAT, "0"));
+            outputs.add(preservePin(oldOut, "Lim", "Output Saturated", DataType.BOOL, "0"));
+        }
+    }
+
+    private static PinInstance preservePin(java.util.Map<String, PinInstance> prev, String shortName,
+                                           String fullName, DataType dt, String defConst) {
+        PinInstance old = prev.get(shortName);
+        if (old != null) {
+            return new PinInstance(shortName, fullName, dt, old.isNegated(), old.getConstantValue());
+        }
+        return new PinInstance(shortName, fullName, dt, false, defConst);
     }
 
     public int getGridWidth() {

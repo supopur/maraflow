@@ -314,19 +314,12 @@ public class ModulePropertiesDialog extends JDialog {
                     addRow(p, gbc, row++, "Trigger Mode:", trigBox);
                     specificControls.put(k, trigBox);
                 } else if (k.equals("InterruptSource")) {
-                    JComboBox<String> srcBox = new JComboBox<>(new String[]{
-                            "TIM_IC1",
-                            "TIM_IC2",
-                            "EXTI_DI0", "EXTI_DI1", "EXTI_DI2", "EXTI_DI3",
-                            "EXTI_DI4", "EXTI_DI5", "EXTI_DI6", "EXTI_DI7",
-                            "UART_RX_IDLE", "ADC_WATCHDOG"
-                    });
-                    srcBox.setEditable(true);
-                    String selVal = v;
-                    if (selVal != null && selVal.startsWith("TIM_IC1")) selVal = "TIM_IC1";
-                    else if (selVal != null && selVal.startsWith("TIM_IC2")) selVal = "TIM_IC2";
+                    JComboBox<String> srcBox = new JComboBox<>(cz.maramat.model.TargetPinMap.diChannels());
+                    String selVal = v != null ? v.trim().toUpperCase() : "DI2";
+                    if (selVal.startsWith("EXTI_")) selVal = selVal.substring("EXTI_".length());
+                    if (!selVal.startsWith("DI")) selVal = "DI2";
                     srcBox.setSelectedItem(selVal);
-                    addRow(p, gbc, row++, "Interrupt Source:", srcBox);
+                    addRow(p, gbc, row++, "Interrupt Pin:", srcBox);
                     specificControls.put(k, srcBox);
                 } else if (k.equals("TriggerEdge")) {
                     JComboBox<String> edgeBox = new JComboBox<>(new String[]{"RISING", "FALLING", "BOTH"});
@@ -335,12 +328,18 @@ public class ModulePropertiesDialog extends JDialog {
                     specificControls.put(k, edgeBox);
                 } else if (k.equals("CaptureMode")) {
                     JComboBox<String> capBox = new JComboBox<>(new String[]{
-                            "GPIO_STATE (0/1)",
-                            "PULSE_WIDTH_US",
-                            "PERIOD_US",
-                            "EDGE_COUNT"
+                            "GPIO State",
+                            "Pulse Width (us)",
+                            "Period (us)",
+                            "Edge Count"
                     });
-                    capBox.setSelectedItem(v);
+                    String selCap = switch (v == null ? "" : v.trim().toUpperCase()) {
+                        case "GPIO_STATE", "GPIO_STATE (0/1)", "GPIO STATE" -> "GPIO State";
+                        case "PERIOD_US", "PERIOD (US)" -> "Period (us)";
+                        case "EDGE_COUNT", "EDGE COUNT" -> "Edge Count";
+                        default -> "Pulse Width (us)";
+                    };
+                    capBox.setSelectedItem(selCap);
                     addRow(p, gbc, row++, "Capture Mode:", capBox);
                     specificControls.put(k, capBox);
                 } else if (k.equals("LatchPolicy")) {
@@ -351,6 +350,26 @@ public class ModulePropertiesDialog extends JDialog {
                     latchBox.setSelectedItem(v);
                     addRow(p, gbc, row++, "Latch Policy:", latchBox);
                     specificControls.put(k, latchBox);
+                } else if (k.equals("PidMode") && "Math.PID".equals(defId)) {
+                    JComboBox<String> pidModeBox = new JComboBox<>(new String[]{"Compact", "Industrial"});
+                    pidModeBox.setSelectedItem(v);
+                    addRow(p, gbc, row++, "PID Mode:", pidModeBox);
+                    specificControls.put(k, pidModeBox);
+                } else if (k.equals("Action") && "Math.PID".equals(defId)) {
+                    JComboBox<String> actBox = new JComboBox<>(new String[]{"Reverse (Heating)", "Direct (Cooling)"});
+                    actBox.setSelectedItem(v);
+                    addRow(p, gbc, row++, "Control Action:", actBox);
+                    specificControls.put(k, actBox);
+                } else if (k.equals("GainForm") && "Math.PID".equals(defId)) {
+                    JComboBox<String> formBox = new JComboBox<>(new String[]{"Parallel", "ISA (Kp, Ti, Td)"});
+                    formBox.setSelectedItem(v);
+                    addRow(p, gbc, row++, "Gain Form:", formBox);
+                    specificControls.put(k, formBox);
+                } else if (k.equals("DerivSource") && "Math.PID".equals(defId)) {
+                    JComboBox<String> dBox = new JComboBox<>(new String[]{"On Measurement", "On Error"});
+                    dBox.setSelectedItem(v != null && v.startsWith("On Measurement") ? "On Measurement" : (v != null && v.startsWith("On Error") ? "On Error" : "On Measurement"));
+                    addRow(p, gbc, row++, "Derivative:", dBox);
+                    specificControls.put(k, dBox);
                 } else if (k.equals("PwmMode") && "IO.PWM".equals(defId)) {
                     JComboBox<String> modeBox = new JComboBox<>(new String[]{"Hardware Timer", "Software PWM"});
                     modeBox.setSelectedItem(v);
@@ -784,6 +803,13 @@ public class ModulePropertiesDialog extends JDialog {
             block.configureCh455gPins(mode, mask);
             int maxIns = block.getInputs().size();
             page.getWires().removeIf(w -> w.getTargetBlockId().equals(block.getId()) && w.getTargetPinIndex() >= maxIns);
+        } else if ("Math.PID".equals(block.getDefinitionId())) {
+            String pidMode = block.getCustomProperties().getOrDefault("PidMode", "Compact");
+            block.configurePidPins(pidMode);
+            int maxIns = block.getInputs().size();
+            int maxOuts = block.getOutputs().size();
+            page.getWires().removeIf(w -> (w.getTargetBlockId().equals(block.getId()) && w.getTargetPinIndex() >= maxIns)
+                    || (w.getSourceBlockId().equals(block.getId()) && w.getSourcePinIndex() >= maxOuts));
         }
 
         page.updateWiresForBlock(block);
