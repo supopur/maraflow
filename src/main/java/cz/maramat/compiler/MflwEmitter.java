@@ -348,17 +348,102 @@ public final class MflwEmitter {
                     }
                 }
             }
-            case "Math.Abs", "Math.Neg", "Math.Sqrt", "Math.Sin", "Math.Cos" -> {
+            case "Math.Abs", "Math.Neg", "Math.Sqrt", "Math.Sin", "Math.Cos",
+                    "Math.Tan", "Math.Asin", "Math.Acos", "Math.Ln", "Math.Log10", "Math.Exp" -> {
                 int op = switch (id) {
                     case "Math.Abs" -> NativeMaraVm.OP_ABS;
                     case "Math.Neg" -> NativeMaraVm.OP_NEG;
                     case "Math.Sqrt" -> NativeMaraVm.OP_SQRT;
                     case "Math.Sin" -> NativeMaraVm.OP_SIN;
-                    default -> NativeMaraVm.OP_COS;
+                    case "Math.Cos" -> NativeMaraVm.OP_COS;
+                    case "Math.Tan" -> NativeMaraVm.OP_TAN;
+                    case "Math.Asin" -> NativeMaraVm.OP_ASIN;
+                    case "Math.Acos" -> NativeMaraVm.OP_ACOS;
+                    case "Math.Ln" -> NativeMaraVm.OP_LN;
+                    case "Math.Log10" -> NativeMaraVm.OP_LOG10;
+                    default -> NativeMaraVm.OP_EXP;
                 };
                 int dst = blockPinSlot.getOrDefault(b.getId() + ":OUT:0", 0);
                 int a = inSlotAt(inSlots, firstArg);
                 writeWord(out, op, 0, enSlot, dst, a);
+            }
+            case "Math.Pow" -> {
+                int dst = blockPinSlot.getOrDefault(b.getId() + ":OUT:0", 0);
+                int a = inSlotAt(inSlots, firstArg);
+                int bS = inSlotAt(inSlots, firstArg + 1);
+                writeWord(out, NativeMaraVm.OP_POW, 0, enSlot, dst, a);
+                writeU16(out, bS);
+                writeU16(out, 0);
+            }
+            case "Math.Atan2" -> {
+                int dst = blockPinSlot.getOrDefault(b.getId() + ":OUT:0", 0);
+                int yS = inSlotAt(inSlots, firstArg);
+                int xS = inSlotAt(inSlots, firstArg + 1);
+                writeWord(out, NativeMaraVm.OP_ATAN2, 0, enSlot, dst, yS);
+                writeU16(out, xS);
+                writeU16(out, 0);
+            }
+            case "Math.Bitwise" -> {
+                int dst = blockPinSlot.getOrDefault(b.getId() + ":OUT:0", 0);
+                int aS = inSlotAt(inSlots, firstArg);
+                int bS = inSlotAt(inSlots, firstArg + 1);
+                String opName = b.getCustomProperties().getOrDefault("BitOp", "BAND").trim().toUpperCase();
+                int bitFlag = switch (opName) {
+                    case "BOR" -> 1;
+                    case "BXOR" -> 2;
+                    case "BNOT" -> 3;
+                    case "SHL" -> 4;
+                    case "SHR" -> 5;
+                    case "ROL" -> 6;
+                    case "ROR" -> 7;
+                    case "BSET" -> 8;
+                    case "BCLR" -> 9;
+                    case "BTST" -> 10;
+                    default -> 0;
+                };
+                writeWord(out, NativeMaraVm.OP_BITWISE, bitFlag, enSlot, dst, aS);
+                writeU16(out, bS);
+                writeU16(out, 0);
+            }
+            case "Main.Conversion.WordSwap" -> {
+                int yS = blockPinSlot.getOrDefault(b.getId() + ":OUT:0", 0);
+                int hiS = blockPinSlot.getOrDefault(b.getId() + ":OUT:1", NativeMaraVm.SLOT_ALWAYS_ENABLED);
+                int w0 = inSlotAt(inSlots, firstArg);
+                int w1 = inSlotAt(inSlots, firstArg + 1);
+                String opName = b.getCustomProperties().getOrDefault("WordOp", "PackWords").trim();
+                int wFlag = "UnpackWords".equalsIgnoreCase(opName) ? 1 : ("SwapBytes".equalsIgnoreCase(opName) ? 2 : 0);
+                writeWord(out, NativeMaraVm.OP_WORDSWAP, wFlag, enSlot, yS, w0);
+                writeU16(out, w1);
+                writeU16(out, hiS);
+            }
+            case "Bool.R_TRIG" -> {
+                int q = blockPinSlot.getOrDefault(b.getId() + ":OUT:0", 0);
+                int clk = inSlotAt(inSlots, firstArg);
+                int stIdx = nextStateIdx++;
+                writeWord(out, NativeMaraVm.OP_ONE_SHOT, 0, enSlot, q, clk);
+                writeU16(out, stIdx);
+                writeU16(out, 0);
+            }
+            case "Bool.F_TRIG" -> {
+                int q = blockPinSlot.getOrDefault(b.getId() + ":OUT:0", 0);
+                int clk = inSlotAt(inSlots, firstArg);
+                int stIdx = nextStateIdx++;
+                writeWord(out, NativeMaraVm.OP_F_TRIG, 0, enSlot, q, clk);
+                writeU16(out, stIdx);
+                writeU16(out, 0);
+            }
+            case "Bool.Toggle" -> {
+                int q = blockPinSlot.getOrDefault(b.getId() + ":OUT:0", 0);
+                int nq = blockPinSlot.getOrDefault(b.getId() + ":OUT:1", NativeMaraVm.SLOT_ALWAYS_ENABLED);
+                int clk = inSlotAt(inSlots, firstArg);
+                int s = inSlotAt(inSlots, firstArg + 1);
+                int r = inSlotAt(inSlots, firstArg + 2);
+                int stIdx = nextStateIdx++;
+                writeWord(out, NativeMaraVm.OP_TOGGLE, 0, enSlot, q, clk);
+                writeU16(out, s);
+                writeU16(out, r);
+                writeU16(out, nq);
+                writeU16(out, stIdx);
             }
             case "Math.Clamp" -> {
                 int dst = blockPinSlot.getOrDefault(b.getId() + ":OUT:0", 0);
@@ -586,7 +671,7 @@ public final class MflwEmitter {
                 int inS = inSlotAt(inSlots, firstArg);
                 int ptS = inSlotAt(inSlots, firstArg + 1);
                 String modeStr = b.getCustomProperties().getOrDefault("TimerMode", "TON").trim().toUpperCase();
-                int modeFlag = "TOF".equals(modeStr) ? 1 : ("TP".equals(modeStr) ? 2 : 0);
+                int modeFlag = modeStr.startsWith("TOF") ? 1 : (modeStr.startsWith("TP") ? 2 : 0);
                 int stIdx = nextStateIdx++;
                 writeWord(out, NativeMaraVm.OP_TON, modeFlag, enSlot, q, inS);
                 writeU16(out, ptS);
@@ -850,7 +935,11 @@ public final class MflwEmitter {
                 int slaveId = parseIntPropOrDefault(b.getCustomProperties().get("SlaveId"), 1, 1, 247);
                 int regType = parseModbusRegType(b.getCustomProperties().get("RegisterType"));
                 int regAddr = parseIntPropOrDefault(b.getCustomProperties().get("RegisterAddress"), 0, 0, 65535);
-                int srcA = (slaveId & 0xFF) | ((regType & 0x03) << 8) | ((isWrite ? 1 : 0) << 10);
+                DataType valDt = isWrite
+                        ? (b.getInputs().size() > 1 ? b.getInputs().get(1).getDataType() : DataType.INT)
+                        : (b.getOutputs().isEmpty() ? DataType.INT : b.getOutputs().getFirst().getDataType());
+                boolean is32Bit = (valDt == DataType.FLOAT || valDt == DataType.LONG);
+                int srcA = (slaveId & 0xFF) | ((regType & 0x03) << 8) | ((isWrite ? 1 : 0) << 10) | ((is32Bit ? 1 : 0) << 11);
                 if (isWrite) {
                     int valSlot = findInputSlotByShortName(b, inSlots, "Val");
                     int okSlot = blockPinSlot.getOrDefault(b.getId() + ":OUT:0", 0);
@@ -1097,6 +1186,157 @@ public final class MflwEmitter {
                 writeU16(out, stIdx);
                 writeU16(out, minPulseUs);
             }
+            case "Main.Timers.TONR" -> {
+                int q = blockPinSlot.getOrDefault(b.getId() + ":OUT:0", 0);
+                int et = blockPinSlot.getOrDefault(b.getId() + ":OUT:1", NativeMaraVm.SLOT_ALWAYS_ENABLED);
+                int inS = inSlotAt(inSlots, firstArg);
+                int ptS = inSlotAt(inSlots, firstArg + 1);
+                int rS = inSlotAt(inSlots, firstArg + 2);
+                int stIdx = nextStateIdx++;
+                writeWord(out, NativeMaraVm.OP_TONR, 0, enSlot, q, inS);
+                writeU16(out, ptS);
+                writeU16(out, rS);
+                writeU16(out, et);
+                writeU16(out, stIdx);
+            }
+            case "Main.Timers.WeeklySchedule" -> {
+                int q = blockPinSlot.getOrDefault(b.getId() + ":OUT:0", 0);
+                String maskStr = b.getCustomProperties().getOrDefault("DaysMask", "1111100").trim();
+                int daysMask = 0;
+                for (int i = 0; i < Math.min(7, maskStr.length()); i++) {
+                    if (maskStr.charAt(i) == '1') daysMask |= (1 << i);
+                }
+                int onMin = parseHhMmToMinutes(b.getCustomProperties().getOrDefault("OnTime", "08:00"), 480);
+                int offMin = parseHhMmToMinutes(b.getCustomProperties().getOrDefault("OffTime", "17:00"), 1020);
+                writeWord(out, NativeMaraVm.OP_WEEKLY_SCHED, daysMask, enSlot, q, 0);
+                writeU16(out, onMin);
+                writeU16(out, offMin);
+            }
+            case "Main.Counters.CTU" -> {
+                int q = blockPinSlot.getOrDefault(b.getId() + ":OUT:0", 0);
+                int cv = blockPinSlot.getOrDefault(b.getId() + ":OUT:1", NativeMaraVm.SLOT_ALWAYS_ENABLED);
+                int cu = inSlotAt(inSlots, firstArg);
+                int r = inSlotAt(inSlots, firstArg + 1);
+                int pv = inSlotAt(inSlots, firstArg + 2);
+                int stIdx = nextStateIdx++;
+                writeWord(out, NativeMaraVm.OP_CTU, 0, enSlot, q, cu);
+                writeU16(out, r);
+                writeU16(out, pv);
+                writeU16(out, cv);
+                writeU16(out, stIdx);
+            }
+            case "Main.Counters.CTD" -> {
+                int q = blockPinSlot.getOrDefault(b.getId() + ":OUT:0", 0);
+                int cv = blockPinSlot.getOrDefault(b.getId() + ":OUT:1", NativeMaraVm.SLOT_ALWAYS_ENABLED);
+                int cd = inSlotAt(inSlots, firstArg);
+                int ld = inSlotAt(inSlots, firstArg + 1);
+                int pv = inSlotAt(inSlots, firstArg + 2);
+                int stIdx = nextStateIdx++;
+                writeWord(out, NativeMaraVm.OP_CTD, 0, enSlot, q, cd);
+                writeU16(out, ld);
+                writeU16(out, pv);
+                writeU16(out, cv);
+                writeU16(out, stIdx);
+            }
+            case "Control.Ramp" -> {
+                int outS = blockPinSlot.getOrDefault(b.getId() + ":OUT:0", 0);
+                int inS = inSlotAt(inSlots, firstArg);
+                int upS = inSlotAt(inSlots, firstArg + 1);
+                int dnS = inSlotAt(inSlots, firstArg + 2);
+                int rstS = inSlotAt(inSlots, firstArg + 3);
+                int stIdx = nextStateIdx++;
+                writeWord(out, NativeMaraVm.OP_RAMP, 0, enSlot, outS, inS);
+                writeU16(out, upS);
+                writeU16(out, dnS);
+                writeU16(out, rstS);
+                writeU16(out, stIdx);
+            }
+            case "Control.LookupTable" -> {
+                int yS = blockPinSlot.getOrDefault(b.getId() + ":OUT:0", 0);
+                int errS = blockPinSlot.getOrDefault(b.getId() + ":OUT:1", NativeMaraVm.SLOT_ALWAYS_ENABLED);
+                int xS = inSlotAt(inSlots, firstArg);
+                boolean interp = b.getCustomProperties().getOrDefault("LutMode", "Table").toLowerCase().contains("interp");
+                List<float[]> pairs = parseLutPairs(b.getCustomProperties().getOrDefault("TableData", ""));
+                int count = Math.min(pairs.size(), 64);
+                writeWord(out, NativeMaraVm.OP_LUT, interp ? 1 : 0, enSlot, yS, xS);
+                writeU16(out, errS);
+                writeU16(out, count);
+                for (int i = 0; i < count; i++) {
+                    writeU32(out, Float.floatToRawIntBits(pairs.get(i)[0]));
+                    writeU32(out, Float.floatToRawIntBits(pairs.get(i)[1]));
+                }
+            }
+            case "Control.Deadband" -> {
+                int outS = blockPinSlot.getOrDefault(b.getId() + ":OUT:0", 0);
+                int inS = inSlotAt(inSlots, firstArg);
+                int dbS = inSlotAt(inSlots, firstArg + 1);
+                int stIdx = nextStateIdx++;
+                writeWord(out, NativeMaraVm.OP_DEADBAND, 0, enSlot, outS, inS);
+                writeU16(out, dbS);
+                writeU16(out, stIdx);
+            }
+            case "Control.SplitRange" -> {
+                int y1S = blockPinSlot.getOrDefault(b.getId() + ":OUT:0", 0);
+                int y2S = blockPinSlot.getOrDefault(b.getId() + ":OUT:1", NativeMaraVm.SLOT_ALWAYS_ENABLED);
+                int inS = inSlotAt(inSlots, firstArg);
+                int midS = inSlotAt(inSlots, firstArg + 1);
+                writeWord(out, NativeMaraVm.OP_SPLITRANGE, 0, enSlot, y1S, inS);
+                writeU16(out, midS);
+                writeU16(out, y2S);
+            }
+            case "Control.PWM_SSR" -> {
+                int qS = blockPinSlot.getOrDefault(b.getId() + ":OUT:0", 0);
+                int inS = inSlotAt(inSlots, firstArg);
+                int prdS = inSlotAt(inSlots, firstArg + 1);
+                int minOn = parseIntPropOrDefault(b.getCustomProperties().get("MinOnMs"), 50, 0, 60000);
+                int minOff = parseIntPropOrDefault(b.getCustomProperties().get("MinOffMs"), 50, 0, 60000);
+                int stIdx = nextStateIdx++;
+                writeWord(out, NativeMaraVm.OP_PWM_SSR, 0, enSlot, qS, inS);
+                writeU16(out, prdS);
+                writeU16(out, minOn);
+                writeU16(out, minOff);
+                writeU16(out, stIdx);
+            }
+            case "Control.Totalizer" -> {
+                int totS = blockPinSlot.getOrDefault(b.getId() + ":OUT:0", 0);
+                int inS = inSlotAt(inSlots, firstArg);
+                int rstS = inSlotAt(inSlots, firstArg + 1);
+                String tu = b.getCustomProperties().getOrDefault("TimeUnit", "per Second").toLowerCase();
+                int unitFlag = tu.contains("hour") ? 2 : (tu.contains("min") ? 1 : 0);
+                int stIdx = nextStateIdx++;
+                writeWord(out, NativeMaraVm.OP_TOTALIZER, unitFlag, enSlot, totS, inS);
+                writeU16(out, rstS);
+                writeU16(out, stIdx);
+            }
+            case "Main.System.ScanInfo" -> {
+                int scn = blockPinSlot.getOrDefault(b.getId() + ":OUT:0", 0);
+                int fst = blockPinSlot.getOrDefault(b.getId() + ":OUT:1", NativeMaraVm.SLOT_ALWAYS_ENABLED);
+                int tck = blockPinSlot.getOrDefault(b.getId() + ":OUT:2", NativeMaraVm.SLOT_ALWAYS_ENABLED);
+                int eth = blockPinSlot.getOrDefault(b.getId() + ":OUT:3", NativeMaraVm.SLOT_ALWAYS_ENABLED);
+                int stn = blockPinSlot.getOrDefault(b.getId() + ":OUT:4", NativeMaraVm.SLOT_ALWAYS_ENABLED);
+                int est = blockPinSlot.getOrDefault(b.getId() + ":OUT:5", NativeMaraVm.SLOT_ALWAYS_ENABLED);
+                int up = blockPinSlot.getOrDefault(b.getId() + ":OUT:6", NativeMaraVm.SLOT_ALWAYS_ENABLED);
+                writeWord(out, NativeMaraVm.OP_SCAN_INFO, 0, NativeMaraVm.SLOT_ALWAYS_ENABLED, scn, fst);
+                writeU16(out, tck);
+                writeU16(out, eth);
+                writeU16(out, stn);
+                writeU16(out, est);
+                writeU16(out, up);
+                writeU16(out, 0);
+            }
+            case "Main.System.SetInfo" -> {
+                int dn = blockPinSlot.getOrDefault(b.getId() + ":OUT:0", 0);
+                int err = blockPinSlot.getOrDefault(b.getId() + ":OUT:1", NativeMaraVm.SLOT_ALWAYS_ENABLED);
+                int trg = inSlotAt(inSlots, firstArg);
+                int rtc = inSlotAt(inSlots, firstArg + 1);
+                int stn = inSlotAt(inSlots, firstArg + 2);
+                int stIdx = nextStateIdx++;
+                writeWord(out, NativeMaraVm.OP_SET_INFO, 0, enSlot, dn, trg);
+                writeU16(out, rtc);
+                writeU16(out, stn);
+                writeU16(out, err);
+                writeU16(out, stIdx);
+            }
             default -> {
                 if (id.startsWith("Macro.User.")) {
                     emitMacroInstance(out, b, id.substring("Macro.User.".length()), enSlot, firstArg, inSlots, blockPinSlot);
@@ -1112,11 +1352,17 @@ public final class MflwEmitter {
         }
 
         boolean alwaysEnOut = "Main.Timers.Timer".equals(id)
+                || "Main.Timers.TONR".equals(id)
+                || "Main.Timers.WeeklySchedule".equals(id)
                 || "Main.Timers.PulseGen".equals(id)
                 || "Main.Timers.PulseLen".equals(id)
                 || "Main.Timers.SinglePulse".equals(id)
-                || "IO.PWM".equals(id)
-                || id.startsWith("Macro.User.");
+                || "Main.Counters.CTU".equals(id)
+                || "Main.Counters.CTD".equals(id)
+                || "Bool.Toggle".equals(id)
+                || "Control.PWM_SSR".equals(id)
+                || "Main.System.ScanInfo".equals(id)
+                || "IO.PWM".equals(id);
         int outNegEnSlot = alwaysEnOut ? NativeMaraVm.SLOT_ALWAYS_ENABLED : enSlot;
         for (int i = 0; i < b.getOutputs().size(); i++) {
             PinInstance outPin = b.getOutputs().get(i);
@@ -1247,10 +1493,14 @@ public final class MflwEmitter {
             }
 
             @Override
-            public void emitIoReadPrefix(String name, int slotId) {}
+            public void emitIoReadPrefix(String name, int slotId) {
+                emitStIoReadPrefix(out, name, slotId);
+            }
 
             @Override
-            public void emitIoWriteSuffix(String name, int slotId) {}
+            public void emitIoWriteSuffix(String name, int slotId) {
+                emitStIoWriteSuffix(out, name, slotId);
+            }
 
             @Override
             public int getOrAllocGlobalSlot(String name, DataType dt) {
@@ -1766,5 +2016,70 @@ public final class MflwEmitter {
     private static void writeU16(ByteArrayOutputStream out, int val) {
         out.write(val & 0xFF);
         out.write((val >>> 8) & 0xFF);
+    }
+
+    private static void writeU32(ByteArrayOutputStream out, int val) {
+        out.write(val & 0xFF);
+        out.write((val >>> 8) & 0xFF);
+        out.write((val >>> 16) & 0xFF);
+        out.write((val >>> 24) & 0xFF);
+    }
+
+    private void emitStIoReadPrefix(ByteArrayOutputStream out, String name, int slotId) {
+        String u = name.toUpperCase();
+        if (u.startsWith("DI")) {
+            writeWord(out, NativeMaraVm.OP_IO_READ, NativeMaraVm.IO_DI, NativeMaraVm.SLOT_ALWAYS_ENABLED, slotId, parseIoChannel(u));
+        } else if (u.startsWith("AI")) {
+            writeWord(out, NativeMaraVm.OP_IO_READ, NativeMaraVm.IO_AI, NativeMaraVm.SLOT_ALWAYS_ENABLED, slotId, parseIoChannel(u));
+        }
+    }
+
+    private void emitStIoWriteSuffix(ByteArrayOutputStream out, String name, int slotId) {
+        String u = name.toUpperCase();
+        if (u.startsWith("DO") || u.startsWith("DIO")) {
+            writeWord(out, NativeMaraVm.OP_IO_WRITE, NativeMaraVm.IO_DO, NativeMaraVm.SLOT_ALWAYS_ENABLED, parseIoChannel(u), slotId);
+        } else if (u.startsWith("AO")) {
+            writeWord(out, NativeMaraVm.OP_IO_WRITE, NativeMaraVm.IO_AO, NativeMaraVm.SLOT_ALWAYS_ENABLED, parseIoChannel(u), slotId);
+        } else if (u.startsWith("PWM") || u.startsWith("SOFTPWM")) {
+            var spec = cz.maramat.model.TargetPinMap.parsePwmChannel(u, u.startsWith("SOFTPWM"));
+            int pwmFlags = NativeMaraVm.PWM_FLAG_DIRECT_DIO | (spec.softPwm() ? NativeMaraVm.PWM_FLAG_SOFT : 0);
+            int frqSlot = allocSlot(DataType.INT);
+            addInitEntry(frqSlot, DataType.INT, spec.softPwm() ? "2" : "1000");
+            int actSlot = allocSlot(DataType.BOOL);
+            writeWord(out, NativeMaraVm.OP_IO_PWM, pwmFlags, NativeMaraVm.SLOT_ALWAYS_ENABLED, actSlot, spec.dioNum());
+            writeU16(out, frqSlot);
+            writeU16(out, slotId);
+        }
+    }
+
+    private static int parseHhMmToMinutes(String hhmm, int defMin) {
+        if (hhmm == null || hhmm.isBlank()) return defMin;
+        String[] parts = hhmm.trim().split(":");
+        if (parts.length != 2) return defMin;
+        try {
+            int h = Math.clamp(Integer.parseInt(parts[0].trim()), 0, 23);
+            int m = Math.clamp(Integer.parseInt(parts[1].trim()), 0, 59);
+            return h * 60 + m;
+        } catch (NumberFormatException e) {
+            return defMin;
+        }
+    }
+
+    private static List<float[]> parseLutPairs(String tableData) {
+        List<float[]> pairs = new ArrayList<>();
+        if (tableData == null || tableData.isBlank()) return pairs;
+        for (String tok : tableData.split("[,;\\n]+")) {
+            String t = tok.trim();
+            if (t.isEmpty()) continue;
+            int eq = t.indexOf('=');
+            if (eq < 0) eq = t.indexOf(':');
+            if (eq <= 0 || eq >= t.length() - 1) continue;
+            try {
+                float x = Float.parseFloat(t.substring(0, eq).trim());
+                float y = Float.parseFloat(t.substring(eq + 1).trim());
+                pairs.add(new float[]{x, y});
+            } catch (NumberFormatException ignored) {}
+        }
+        return pairs;
     }
 }

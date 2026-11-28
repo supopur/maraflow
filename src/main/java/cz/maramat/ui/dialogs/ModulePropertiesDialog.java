@@ -174,6 +174,16 @@ public class ModulePropertiesDialog extends JDialog {
             specificControls.put("InputCount", sp);
         }
 
+        if ("Main.Switches.Demux".equals(defId)) {
+            int curCount = 2;
+            try {
+                curCount = Math.clamp(Integer.parseInt(block.getCustomProperties().getOrDefault("OutputCount", "2").trim()), 2, 16);
+            } catch (NumberFormatException ignored) {}
+            JSpinner sp = new JSpinner(new SpinnerNumberModel(curCount, 2, 16, 1));
+            addRow(p, gbc, row++, "Output Pin Count:", sp);
+            specificControls.put("OutputCount", sp);
+        }
+
         if (def != null && def.isConfigurableDataType()) {
             String curDt = block.getCustomProperties().getOrDefault("DataType", "INT");
             JComboBox<DataType> dtBox = new JComboBox<>(DataType.values());
@@ -266,7 +276,7 @@ public class ModulePropertiesDialog extends JDialog {
         {
             for (Map.Entry<String, String> entry : block.getCustomProperties().entrySet()) {
                 String k = entry.getKey();
-                if (k.equals("InputCount") || k.equals("DataType") || k.equals("ModuloOut") || k.equals("BitOrder")
+                if (k.equals("InputCount") || k.equals("OutputCount") || k.equals("DataType") || k.equals("ModuloOut") || k.equals("BitOrder")
                         || k.equals("TimeZone") || k.startsWith("Tz")) continue;
                 String v = entry.getValue();
 
@@ -285,6 +295,26 @@ public class ModulePropertiesDialog extends JDialog {
                     tmBox.setSelectedItem(v);
                     addRow(p, gbc, row++, "Timer Mode:", tmBox);
                     specificControls.put(k, tmBox);
+                } else if (k.equals("BitOp")) {
+                    JComboBox<String> opBox = new JComboBox<>(new String[]{"BAND", "BOR", "BXOR", "BNOT", "SHL", "SHR", "ROL", "ROR", "BSET", "BCLR", "BTST"});
+                    opBox.setSelectedItem(v);
+                    addRow(p, gbc, row++, "Bitwise Operation:", opBox);
+                    specificControls.put(k, opBox);
+                } else if (k.equals("WordOp")) {
+                    JComboBox<String> opBox = new JComboBox<>(new String[]{"PackWords", "UnpackWords", "SwapBytes"});
+                    opBox.setSelectedItem(v);
+                    addRow(p, gbc, row++, "Word Operation:", opBox);
+                    specificControls.put(k, opBox);
+                } else if (k.equals("LutMode")) {
+                    JComboBox<String> lutBox = new JComboBox<>(new String[]{"Table (Exact Index)", "Interpolate (Linear)"});
+                    lutBox.setSelectedItem(v);
+                    addRow(p, gbc, row++, "Lookup Mode:", lutBox);
+                    specificControls.put(k, lutBox);
+                } else if (k.equals("TimeUnit")) {
+                    JComboBox<String> uBox = new JComboBox<>(new String[]{"per Second", "per Minute", "per Hour"});
+                    uBox.setSelectedItem(v);
+                    addRow(p, gbc, row++, "Time Base:", uBox);
+                    specificControls.put(k, uBox);
                 } else if (k.equals("RetentiveEeprom")) {
                     JComboBox<String> retBox = new JComboBox<>(new String[]{"false", "true"});
                     retBox.setSelectedItem(v);
@@ -814,6 +844,10 @@ public class ModulePropertiesDialog extends JDialog {
             if (key.equals("InputCount") && comp instanceof JSpinner sp) {
                 int newCount = (Integer) sp.getValue();
                 block.setVariableInputCount(newCount);
+            } else if (key.equals("OutputCount") && comp instanceof JSpinner sp) {
+                int newCount = (Integer) sp.getValue();
+                block.configureDemuxOutputs(newCount);
+                page.getWires().removeIf(w -> w.getSourceBlockId().equals(block.getId()) && w.getSourcePinIndex() >= newCount);
             } else if (key.equals("ModuloOut") && comp instanceof javax.swing.JCheckBox cb) {
                 boolean enabled = cb.isSelected();
                 block.setDivModuloOut(enabled);

@@ -22,7 +22,7 @@ final class StBytecodeCompiler {
 
     private enum Tok {
         IDENT, NUMBER, ASSIGN, SEMI, COLON, COMMA, DOT, LPAREN, RPAREN,
-        PLUS, MINUS, STAR, SLASH, EQ, NEQ, LT, LTE, GT, GTE,
+        PLUS, MINUS, STAR, SLASH, POW, EQ, NEQ, LT, LTE, GT, GTE,
         IF, THEN, ELSIF, ELSE, END_IF,
         CASE, OF, END_CASE,
         FOR, TO, BY, END_FOR,
@@ -105,6 +105,7 @@ final class StBytecodeCompiler {
                 continue;
             }
             if (c == ':' && i + 1 < n && s.charAt(i + 1) == '=') { list.add(new Token(Tok.ASSIGN, ":=")); i += 2; continue; }
+            if (c == '*' && i + 1 < n && s.charAt(i + 1) == '*') { list.add(new Token(Tok.POW, "**")); i += 2; continue; }
             if (c == '<' && i + 1 < n && s.charAt(i + 1) == '>') { list.add(new Token(Tok.NEQ, "<>")); i += 2; continue; }
             if (c == '<' && i + 1 < n && s.charAt(i + 1) == '=') { list.add(new Token(Tok.LTE, "<=")); i += 2; continue; }
             if (c == '>' && i + 1 < n && s.charAt(i + 1) == '=') { list.add(new Token(Tok.GTE, ">=")); i += 2; continue; }
@@ -474,10 +475,10 @@ final class StBytecodeCompiler {
     }
 
     private int parseMul() {
-        int left = parseUnary();
+        int left = parsePow();
         while (peek().type == Tok.STAR || peek().type == Tok.SLASH || peek().type == Tok.MOD) {
             Tok op = next().type;
-            int right = parseUnary();
+            int right = parsePow();
             DataType dt = isFloatSlot(left) || isFloatSlot(right) ? DataType.FLOAT : DataType.INT;
             int dst = allocator.allocTempSlot(dt);
             if (op == Tok.STAR) {
@@ -490,6 +491,19 @@ final class StBytecodeCompiler {
                 writeU16(NativeMaraVm.SLOT_ALWAYS_ENABLED);
             }
             left = dst;
+        }
+        return left;
+    }
+
+    private int parsePow() {
+        int left = parseUnary();
+        if (match(Tok.POW)) {
+            int right = parsePow();
+            int dst = allocator.allocTempSlot(DataType.FLOAT);
+            writeWord(NativeMaraVm.OP_POW, 0, NativeMaraVm.SLOT_ALWAYS_ENABLED, dst, left);
+            writeU16(right);
+            writeU16(0);
+            return dst;
         }
         return left;
     }
@@ -605,7 +619,7 @@ final class StBytecodeCompiler {
         CallArgs args = parseCallArgs();
         List<Integer> p = args.positional;
         return switch (fn) {
-            case "ABS", "SQRT", "SIN", "COS" -> {
+            case "ABS", "SQRT", "SIN", "COS", "TAN", "ASIN", "ACOS", "LN", "LOG", "LOG10", "EXP" -> {
                 int a = argAt(args, "X", 0, DataType.FLOAT, "0");
                 DataType dt = "ABS".equals(fn) && !isFloatSlot(a) ? DataType.INT : DataType.FLOAT;
                 int dst = allocator.allocTempSlot(dt);
@@ -613,9 +627,33 @@ final class StBytecodeCompiler {
                     case "ABS" -> NativeMaraVm.OP_ABS;
                     case "SQRT" -> NativeMaraVm.OP_SQRT;
                     case "SIN" -> NativeMaraVm.OP_SIN;
-                    default -> NativeMaraVm.OP_COS;
+                    case "COS" -> NativeMaraVm.OP_COS;
+                    case "TAN" -> NativeMaraVm.OP_TAN;
+                    case "ASIN" -> NativeMaraVm.OP_ASIN;
+                    case "ACOS" -> NativeMaraVm.OP_ACOS;
+                    case "LN" -> NativeMaraVm.OP_LN;
+                    case "LOG", "LOG10" -> NativeMaraVm.OP_LOG10;
+                    default -> NativeMaraVm.OP_EXP;
                 };
                 writeWord(op, 0, NativeMaraVm.SLOT_ALWAYS_ENABLED, dst, a);
+                yield dst;
+            }
+            case "POW", "EXPT" -> {
+                int a = argAt(args, "X", 0, DataType.FLOAT, "0");
+                int b = argAt(args, "Y", 1, DataType.FLOAT, "1");
+                int dst = allocator.allocTempSlot(DataType.FLOAT);
+                writeWord(NativeMaraVm.OP_POW, 0, NativeMaraVm.SLOT_ALWAYS_ENABLED, dst, a);
+                writeU16(b);
+                writeU16(0);
+                yield dst;
+            }
+            case "ATAN2" -> {
+                int y = argAt(args, "Y", 0, DataType.FLOAT, "0");
+                int x = argAt(args, "X", 1, DataType.FLOAT, "1");
+                int dst = allocator.allocTempSlot(DataType.FLOAT);
+                writeWord(NativeMaraVm.OP_ATAN2, 0, NativeMaraVm.SLOT_ALWAYS_ENABLED, dst, y);
+                writeU16(x);
+                writeU16(0);
                 yield dst;
             }
             case "MIN", "MAX" -> {
@@ -632,7 +670,17 @@ final class StBytecodeCompiler {
                 }
                 yield acc;
             }
-            case "LIMIT", "CLAMP" -> {
+            case "LIMIT" -> {
+                int minS = argAt(args, "MN", 0, DataType.FLOAT, "0");
+                int inS = argAt(args, "IN", 1, DataType.FLOAT, "0");
+                int maxS = argAt(args, "MX", 2, DataType.FLOAT, "100");
+                int dst = allocator.allocTempSlot(DataType.FLOAT);
+                writeWord(NativeMaraVm.OP_CLAMP, 0, NativeMaraVm.SLOT_ALWAYS_ENABLED, dst, inS);
+                writeU16(minS);
+                writeU16(maxS);
+                yield dst;
+            }
+            case "CLAMP" -> {
                 int inS = argAt(args, "IN", 0, DataType.FLOAT, "0");
                 int minS = argAt(args, "MN", 1, DataType.FLOAT, "0");
                 int maxS = argAt(args, "MX", 2, DataType.FLOAT, "100");
@@ -791,12 +839,8 @@ final class StBytecodeCompiler {
             case "R_TRIG", "F_TRIG" -> {
                 int clk = argAt(args, "CLK", 0, DataType.BOOL, "0");
                 int qS = fbOutputSlots.computeIfAbsent(instUpper + ".Q", k -> allocator.allocTempSlot(DataType.BOOL));
-                if ("F_TRIG".equals(kind)) {
-                    int inv = allocator.allocTempSlot(DataType.BOOL);
-                    writeWord(NativeMaraVm.OP_NOT, 0, NativeMaraVm.SLOT_ALWAYS_ENABLED, inv, clk);
-                    clk = inv;
-                }
-                writeWord(NativeMaraVm.OP_ONE_SHOT, 0, NativeMaraVm.SLOT_ALWAYS_ENABLED, qS, clk);
+                int op = "F_TRIG".equals(kind) ? NativeMaraVm.OP_F_TRIG : NativeMaraVm.OP_ONE_SHOT;
+                writeWord(op, 0, NativeMaraVm.SLOT_ALWAYS_ENABLED, qS, clk);
                 writeU16(stIdx);
                 writeU16(0);
             }

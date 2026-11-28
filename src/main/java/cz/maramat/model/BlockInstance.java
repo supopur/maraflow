@@ -184,6 +184,28 @@ public class BlockInstance {
             customProperties.put("RetentiveEeprom", "false");
         } else if (definitionId.equals("Main.Timers.Timer")) {
             customProperties.put("TimerMode", "TON (On-Delay)");
+        } else if (definitionId.equals("Main.Timers.WeeklySchedule")) {
+            customProperties.put("DaysMask", "1111100");
+            customProperties.put("OnTime", "08:00");
+            customProperties.put("OffTime", "17:00");
+        } else if (definitionId.equals("Main.Filters.MovingAvg")) {
+            customProperties.put("WindowSize", "8");
+        } else if (definitionId.equals("Main.Arrays.ArrayRead") || definitionId.equals("Main.Arrays.ArrayWrite")) {
+            customProperties.put("ArrayName", "ARR_0");
+        } else if (definitionId.equals("Main.Switches.Demux")) {
+            customProperties.put("OutputCount", "2");
+        } else if (definitionId.equals("Math.Bitwise")) {
+            customProperties.put("BitOp", "BAND");
+        } else if (definitionId.equals("Main.Conversion.WordSwap")) {
+            customProperties.put("WordOp", "PackWords");
+        } else if (definitionId.equals("Control.LookupTable")) {
+            customProperties.put("LutMode", "Table (Exact Index)");
+            customProperties.put("TableData", "0=63, 1=6, 2=91, 3=79, 4=102, 5=109, 6=125, 7=7, 8=127, 9=111");
+        } else if (definitionId.equals("Control.PWM_SSR")) {
+            customProperties.put("MinOnMs", "50");
+            customProperties.put("MinOffMs", "50");
+        } else if (definitionId.equals("Control.Totalizer")) {
+            customProperties.put("TimeUnit", "per Second");
         } else if (definitionId.startsWith("Visual.Vars.")) {
             customProperties.put("InputType", definitionId.endsWith("BoolVar") ? "Switch" : "Slider");
             customProperties.put("SwitchMode", "Toggle");
@@ -493,6 +515,22 @@ public class BlockInstance {
         return np;
     }
 
+    public void configureDemuxOutputs(int count) {
+        if (!"Main.Switches.Demux".equals(definitionId)) return;
+        int n = Math.clamp(count, 2, 16);
+        customProperties.put("OutputCount", Integer.toString(n));
+        DataType dt = outputs.isEmpty() ? DataType.INT : outputs.getFirst().getDataType();
+        List<PinInstance> oldOutputs = new ArrayList<>(outputs);
+        outputs.clear();
+        for (int i = 0; i < n; i++) {
+            PinInstance np = new PinInstance("Y" + i, "Output " + i, dt, false, "0");
+            if (i < oldOutputs.size()) {
+                np.setNegated(oldOutputs.get(i).isNegated());
+            }
+            outputs.add(np);
+        }
+    }
+
     public String getId() {
         return id;
     }
@@ -546,6 +584,10 @@ public class BlockInstance {
             if (oldOutputs.size() > 2 && this.outputs.size() > 2) {
                 this.outputs.get(2).setNegated(oldOutputs.get(2).isNegated());
             }
+        } else if ("Main.Switches.Demux".equals(definitionId) && customProperties.containsKey("OutputCount")) {
+            try {
+                configureDemuxOutputs(Integer.parseInt(customProperties.get("OutputCount").trim()));
+            } catch (NumberFormatException ignored) {}
         }
     }
 

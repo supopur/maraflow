@@ -5,6 +5,7 @@
 #include <jni.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #define SIM_MAX_DIO 32U
 #define SIM_MAX_AI  8U
@@ -174,6 +175,30 @@ static bool sim_encoder_poll(uint8_t encIdx, uint8_t mode, uint16_t pinA, uint16
     return true;
 }
 
+static int64_t sim_rtc_unix_sec(void)
+{
+    return (int64_t)time(NULL);
+}
+
+static bool sim_get_sys_info(uint8_t *p_ethUp, uint8_t *p_stationId, uint32_t *p_uptimeMs)
+{
+    if (p_ethUp != NULL)     { *p_ethUp     = 1U; }
+    if (p_stationId != NULL) { *p_stationId = 1U; }
+    if (p_uptimeMs != NULL)  { *p_uptimeMs  = 0U; }
+    return true;
+}
+
+static bool sim_rtc_set_unix_sec(int64_t unixSec)
+{
+    (void)unixSec;
+    return true;
+}
+
+static bool sim_set_station_id(uint8_t stationId)
+{
+    return (stationId >= 1U && stationId <= 247U);
+}
+
 JNIEXPORT jlong JNICALL Java_cz_maramat_vm_NativeMaraVm_nativeCreate(JNIEnv *p_env, jclass cls)
 {
     (void)p_env;
@@ -191,14 +216,17 @@ JNIEXPORT jlong JNICALL Java_cz_maramat_vm_NativeMaraVm_nativeCreate(JNIEnv *p_e
         .ao_write        = sim_ao_write,
         .pwm_set         = sim_pwm_set,
         .time_micros     = NULL,
-        .rtc_unix_sec    = NULL,
+        .rtc_unix_sec    = sim_rtc_unix_sec,
         .rng_next        = NULL,
         .retentive_write  = NULL,
         .retentive_read   = NULL,
         .comm_exec        = sim_comm_exec,
         .int_capture_poll = NULL,
         .stepper_update   = sim_stepper_update,
-        .encoder_poll     = sim_encoder_poll
+        .encoder_poll     = sim_encoder_poll,
+        .get_sys_info     = sim_get_sys_info,
+        .rtc_set_unix_sec = sim_rtc_set_unix_sec,
+        .set_station_id   = sim_set_station_id
     };
 
     VM_Init(&p_ctx->vm, &hal);

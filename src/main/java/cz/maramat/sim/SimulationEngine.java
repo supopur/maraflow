@@ -1436,6 +1436,25 @@ public class SimulationEngine {
                 if (outs.size() > 1) outs.get(1).setRuntimeValue(hz);
                 if (outs.size() > 2) outs.get(2).setRuntimeValue(cnt);
             }
+            case "Comm.ModbusRTU.MbRtuRead", "Comm.ModbusRTU.MbRtuWrite" -> {
+                boolean isWrite = defId.endsWith("Write");
+                int slaveId = 1;
+                int regAddr = 0;
+                try { slaveId = Integer.parseInt(b.getCustomProperties().getOrDefault("SlaveId", "1").trim()); } catch (NumberFormatException ignored) {}
+                try { regAddr = Integer.parseInt(b.getCustomProperties().getOrDefault("RegisterAddress", "0").trim()); } catch (NumberFormatException ignored) {}
+                String key = "MB_RTU_" + slaveId + "_" + regAddr;
+                if (isWrite) {
+                    double v = ins.size() > 1 ? ins.get(1).getRuntimeValue() : 0.0;
+                    virtualRegisters.put(key, v);
+                    if (outs.size() > 0) outs.get(0).setRuntimeValue(getSimOut(b, outs.get(0).getShortName(), 1.0));
+                    if (outs.size() > 1) outs.get(1).setRuntimeValue(getSimOut(b, outs.get(1).getShortName(), 0.0));
+                } else {
+                    double v = getSimOut(b, outs.isEmpty() ? "Val" : outs.get(0).getShortName(), virtualRegisters.getOrDefault(key, 0.0));
+                    if (outs.size() > 0) outs.get(0).setRuntimeValue(v);
+                    if (outs.size() > 1) outs.get(1).setRuntimeValue(getSimOut(b, outs.get(1).getShortName(), 1.0));
+                    if (outs.size() > 2) outs.get(2).setRuntimeValue(getSimOut(b, outs.get(2).getShortName(), 0.0));
+                }
+            }
             case "Comm.REST.RestGet", "Comm.REST.RestPost" -> {
                 boolean isPost = defId.endsWith("Post");
                 if ("Simulate".equalsIgnoreCase(cz.maramat.settings.AppSettings.get().getRestSimMode())) {
@@ -1549,6 +1568,32 @@ public class SimulationEngine {
                 outs.get(0).setRuntimeValue(q ? 1.0 : 0.0);
                 outs.get(1).setRuntimeValue(q ? 0.0 : 1.0);
             }
+            case "Bool.R_TRIG" -> {
+                boolean cur = ins.get(1).getRuntimeValue() != 0.0;
+                boolean prev = b.isPrevTriggerState();
+                b.setPrevTriggerState(cur);
+                outs.get(0).setRuntimeValue(cur && !prev ? 1.0 : 0.0);
+            }
+            case "Bool.F_TRIG" -> {
+                boolean cur = ins.get(1).getRuntimeValue() != 0.0;
+                boolean prev = b.isPrevTriggerState();
+                b.setPrevTriggerState(cur);
+                outs.get(0).setRuntimeValue(!cur && prev ? 1.0 : 0.0);
+            }
+            case "Bool.Toggle" -> {
+                boolean clk = ins.get(1).getRuntimeValue() != 0.0;
+                boolean s = ins.size() > 2 && ins.get(2).getRuntimeValue() != 0.0;
+                boolean r = ins.size() > 3 && ins.get(3).getRuntimeValue() != 0.0;
+                boolean prev = b.isPrevTriggerState();
+                b.setPrevTriggerState(clk);
+                boolean q = b.getInternalState1() != 0.0;
+                if (r) q = false;
+                else if (s) q = true;
+                else if (clk && !prev) q = !q;
+                b.setInternalState1(q ? 1.0 : 0.0);
+                outs.get(0).setRuntimeValue(q ? 1.0 : 0.0);
+                if (outs.size() > 1) outs.get(1).setRuntimeValue(q ? 0.0 : 1.0);
+            }
             case "Math.Add" -> {
                 double sum = 0.0;
                 for (int i = 1; i < ins.size(); i++) sum += ins.get(i).getRuntimeValue();
@@ -1608,6 +1653,43 @@ public class SimulationEngine {
             case "Math.Sqrt" -> outs.getFirst().setRuntimeValue(Math.sqrt(Math.max(0.0, ins.get(1).getRuntimeValue())));
             case "Math.Sin" -> outs.getFirst().setRuntimeValue(Math.sin(ins.get(1).getRuntimeValue()));
             case "Math.Cos" -> outs.getFirst().setRuntimeValue(Math.cos(ins.get(1).getRuntimeValue()));
+            case "Math.Tan" -> outs.getFirst().setRuntimeValue(Math.tan(ins.get(1).getRuntimeValue()));
+            case "Math.Asin" -> outs.getFirst().setRuntimeValue(Math.asin(Math.clamp(ins.get(1).getRuntimeValue(), -1.0, 1.0)));
+            case "Math.Acos" -> outs.getFirst().setRuntimeValue(Math.acos(Math.clamp(ins.get(1).getRuntimeValue(), -1.0, 1.0)));
+            case "Math.Atan2" -> outs.getFirst().setRuntimeValue(Math.atan2(ins.get(1).getRuntimeValue(), ins.get(2).getRuntimeValue()));
+            case "Math.Ln" -> {
+                double a = ins.get(1).getRuntimeValue();
+                outs.getFirst().setRuntimeValue(a > 0.0 ? Math.log(a) : 0.0);
+            }
+            case "Math.Log10" -> {
+                double a = ins.get(1).getRuntimeValue();
+                outs.getFirst().setRuntimeValue(a > 0.0 ? Math.log10(a) : 0.0);
+            }
+            case "Math.Exp" -> outs.getFirst().setRuntimeValue(Math.exp(ins.get(1).getRuntimeValue()));
+            case "Math.Pow" -> {
+                double r = Math.pow(ins.get(1).getRuntimeValue(), ins.get(2).getRuntimeValue());
+                outs.getFirst().setRuntimeValue((Double.isNaN(r) || Double.isInfinite(r)) ? 0.0 : r);
+            }
+            case "Math.Bitwise" -> {
+                int a = (int) ins.get(1).getRuntimeValue();
+                int bVal = (int) ins.get(2).getRuntimeValue();
+                int sh = bVal & 31;
+                String op = b.getCustomProperties().getOrDefault("BitOp", "BAND").trim().toUpperCase();
+                int r = switch (op) {
+                    case "BOR" -> a | bVal;
+                    case "BXOR" -> a ^ bVal;
+                    case "BNOT" -> ~a;
+                    case "SHL" -> a << sh;
+                    case "SHR" -> a >>> sh;
+                    case "ROL" -> Integer.rotateLeft(a, sh);
+                    case "ROR" -> Integer.rotateRight(a, sh);
+                    case "BSET" -> a | (1 << sh);
+                    case "BCLR" -> a & ~(1 << sh);
+                    case "BTST" -> (a >>> sh) & 1;
+                    default -> a & bVal;
+                };
+                outs.getFirst().setRuntimeValue(r);
+            }
             case "Math.Clamp" -> {
                 double v = ins.get(1).getRuntimeValue();
                 double lo = ins.get(2).getRuntimeValue();
@@ -1855,14 +1937,26 @@ public class SimulationEngine {
                 String mode = b.getCustomProperties().getOrDefault("TimerMode", "TON").trim().toUpperCase();
                 double et = b.getInternalState1();
                 boolean qOut;
-                if ("TOF".equals(mode)) {
+                if (mode.startsWith("TOF")) {
+                    boolean everHigh = b.getInternalState2() != 0.0;
                     if (in) {
                         et = 0.0;
-                    } else if (et < pt) {
+                        everHigh = true;
+                        qOut = true;
+                    } else if (everHigh) {
                         et = Math.min(pt, et + dtMs);
+                        if (et >= pt) {
+                            everHigh = false;
+                            qOut = false;
+                        } else {
+                            qOut = true;
+                        }
+                    } else {
+                        et = 0.0;
+                        qOut = false;
                     }
-                    qOut = in || et < pt;
-                } else if ("TP".equals(mode)) {
+                    b.setInternalState2(everHigh ? 1.0 : 0.0);
+                } else if (mode.startsWith("TP")) {
                     boolean prevIn = b.isPrevTriggerState();
                     b.setPrevTriggerState(in);
                     boolean active = b.getInternalState2() != 0.0;
@@ -1890,6 +1984,197 @@ public class SimulationEngine {
                 b.setInternalState1(et);
                 outs.get(0).setRuntimeValue(qOut ? 1.0 : 0.0);
                 outs.get(1).setRuntimeValue((int) et);
+            }
+            case "Main.Timers.TONR" -> {
+                boolean in = ins.get(1).getRuntimeValue() != 0.0;
+                double pt = Math.max(0.0, ins.get(2).getRuntimeValue());
+                boolean rst = ins.size() > 3 && ins.get(3).getRuntimeValue() != 0.0;
+                double et = b.getInternalState1();
+                if (rst) et = 0.0;
+                else if (in) et = Math.min(pt, et + dtMs);
+                b.setInternalState1(et);
+                outs.get(0).setRuntimeValue((pt > 0.0 && et >= pt) ? 1.0 : 0.0);
+                if (outs.size() > 1) outs.get(1).setRuntimeValue((int) et);
+            }
+            case "Main.Timers.WeeklySchedule" -> {
+                java.time.ZonedDateTime now = java.time.ZonedDateTime.now();
+                int dow = now.getDayOfWeek().getValue() - 1; // 0=Mon..6=Sun
+                int minOfDay = now.getHour() * 60 + now.getMinute();
+                String mask = b.getCustomProperties().getOrDefault("DaysMask", "1111100").trim();
+                boolean dayOk = dow >= 0 && dow < mask.length() && mask.charAt(dow) == '1';
+                int onMin = 480, offMin = 1020;
+                try {
+                    String[] p1 = b.getCustomProperties().getOrDefault("OnTime", "08:00").trim().split(":");
+                    onMin = Integer.parseInt(p1[0]) * 60 + Integer.parseInt(p1[1]);
+                } catch (Exception ignored) {}
+                try {
+                    String[] p2 = b.getCustomProperties().getOrDefault("OffTime", "17:00").trim().split(":");
+                    offMin = Integer.parseInt(p2[0]) * 60 + Integer.parseInt(p2[1]);
+                } catch (Exception ignored) {}
+                boolean inWin = (onMin <= offMin) ? (minOfDay >= onMin && minOfDay < offMin) : (minOfDay >= onMin || minOfDay < offMin);
+                outs.get(0).setRuntimeValue((dayOk && inWin) ? 1.0 : 0.0);
+            }
+            case "Main.Counters.CTU" -> {
+                boolean cu = ins.get(1).getRuntimeValue() != 0.0;
+                boolean r = ins.get(2).getRuntimeValue() != 0.0;
+                int pv = (int) ins.get(3).getRuntimeValue();
+                boolean prev = b.isPrevTriggerState();
+                b.setPrevTriggerState(cu);
+                int cv = (int) b.getInternalState1();
+                if (r) cv = 0;
+                else if (cu && !prev) cv++;
+                b.setInternalState1(cv);
+                outs.get(0).setRuntimeValue(cv >= pv ? 1.0 : 0.0);
+                if (outs.size() > 1) outs.get(1).setRuntimeValue(cv);
+            }
+            case "Main.Counters.CTD" -> {
+                boolean cd = ins.get(1).getRuntimeValue() != 0.0;
+                boolean ld = ins.get(2).getRuntimeValue() != 0.0;
+                int pv = (int) ins.get(3).getRuntimeValue();
+                boolean prev = b.isPrevTriggerState();
+                b.setPrevTriggerState(cd);
+                int cv = (int) b.getInternalState1();
+                if (ld) cv = pv;
+                else if (cd && !prev && cv > 0) cv--;
+                b.setInternalState1(cv);
+                outs.get(0).setRuntimeValue(cv <= 0 ? 1.0 : 0.0);
+                if (outs.size() > 1) outs.get(1).setRuntimeValue(cv);
+            }
+            case "Main.Conversion.WordSwap" -> {
+                int w0 = (int) ins.get(1).getRuntimeValue();
+                int w1 = ins.size() > 2 ? (int) ins.get(2).getRuntimeValue() : 0;
+                String op = b.getCustomProperties().getOrDefault("WordOp", "PackWords").trim();
+                if ("UnpackWords".equalsIgnoreCase(op)) {
+                    outs.get(0).setRuntimeValue(w0 & 0xFFFF);
+                    if (outs.size() > 1) outs.get(1).setRuntimeValue((w0 >>> 16) & 0xFFFF);
+                } else if ("SwapBytes".equalsIgnoreCase(op)) {
+                    outs.get(0).setRuntimeValue(((w0 & 0x00FF) << 8) | ((w0 & 0xFF00) >>> 8));
+                } else {
+                    outs.get(0).setRuntimeValue(((w1 & 0xFFFF) << 16) | (w0 & 0xFFFF));
+                }
+            }
+            case "Control.Ramp" -> {
+                double target = ins.get(1).getRuntimeValue();
+                double upRate = Math.abs(ins.get(2).getRuntimeValue());
+                double dnRate = Math.abs(ins.get(3).getRuntimeValue());
+                boolean rst = ins.size() > 4 && ins.get(4).getRuntimeValue() != 0.0;
+                double cur = b.getInternalState1();
+                if (rst || b.getInternalState2() == 0.0) {
+                    cur = target;
+                    b.setInternalState2(1.0);
+                } else {
+                    double dtS = dtMs * 0.001;
+                    if (target > cur) {
+                        double step = upRate > 0.0 ? upRate * dtS : (target - cur);
+                        cur = Math.min(target, cur + step);
+                    } else if (target < cur) {
+                        double step = dnRate > 0.0 ? dnRate * dtS : (cur - target);
+                        cur = Math.max(target, cur - step);
+                    }
+                }
+                b.setInternalState1(cur);
+                outs.get(0).setRuntimeValue(cur);
+            }
+            case "Control.LookupTable" -> {
+                double x = ins.get(1).getRuntimeValue();
+                boolean interp = b.getCustomProperties().getOrDefault("LutMode", "Table").toLowerCase().contains("interp");
+                String data = b.getCustomProperties().getOrDefault("TableData", "");
+                java.util.List<double[]> pairs = new java.util.ArrayList<>();
+                for (String tok : data.split("[,;\\n]+")) {
+                    String t = tok.trim();
+                    int eq = t.indexOf('=');
+                    if (eq < 0) eq = t.indexOf(':');
+                    if (eq > 0 && eq < t.length() - 1) {
+                        try {
+                            pairs.add(new double[]{Double.parseDouble(t.substring(0, eq).trim()), Double.parseDouble(t.substring(eq + 1).trim())});
+                        } catch (NumberFormatException ignored) {}
+                    }
+                }
+                double yOut = 0.0;
+                boolean err = true;
+                if (!pairs.isEmpty()) {
+                    if (!interp) {
+                        for (double[] pr : pairs) {
+                            if (Math.abs(pr[0] - x) < 0.5) { yOut = pr[1]; err = false; break; }
+                        }
+                    } else {
+                        err = false;
+                        if (x <= pairs.get(0)[0] || pairs.size() == 1) yOut = pairs.get(0)[1];
+                        else {
+                            boolean found = false;
+                            for (int i = 0; i + 1 < pairs.size(); i++) {
+                                if (x <= pairs.get(i + 1)[0]) {
+                                    double dx = pairs.get(i + 1)[0] - pairs.get(i)[0];
+                                    yOut = Math.abs(dx) < 1e-9 ? pairs.get(i)[1] : pairs.get(i)[1] + ((x - pairs.get(i)[0]) / dx) * (pairs.get(i + 1)[1] - pairs.get(i)[1]);
+                                    found = true;
+                                    break;
+                                }
+                            }
+                            if (!found) yOut = pairs.get(pairs.size() - 1)[1];
+                        }
+                    }
+                }
+                outs.get(0).setRuntimeValue(yOut);
+                if (outs.size() > 1) outs.get(1).setRuntimeValue(err ? 1.0 : 0.0);
+            }
+            case "Control.Deadband" -> {
+                double in = ins.get(1).getRuntimeValue();
+                double db = Math.abs(ins.get(2).getRuntimeValue());
+                double cur = b.getInternalState1();
+                if (b.getInternalState2() == 0.0) {
+                    cur = in;
+                    b.setInternalState2(1.0);
+                } else if (Math.abs(in - cur) > db) {
+                    cur = in;
+                }
+                b.setInternalState1(cur);
+                outs.get(0).setRuntimeValue(cur);
+            }
+            case "Control.SplitRange" -> {
+                double in = ins.get(1).getRuntimeValue();
+                double mid = Math.clamp(ins.get(2).getRuntimeValue(), 0.0, 100.0);
+                double y1 = (in < mid && mid > 0.0) ? Math.min(100.0, ((mid - in) / mid) * 100.0) : 0.0;
+                double y2 = (in > mid && mid < 100.0) ? Math.min(100.0, ((in - mid) / (100.0 - mid)) * 100.0) : 0.0;
+                outs.get(0).setRuntimeValue(y1);
+                if (outs.size() > 1) outs.get(1).setRuntimeValue(y2);
+            }
+            case "Control.PWM_SSR" -> {
+                double duty = Math.clamp(ins.get(1).getRuntimeValue(), 0.0, 100.0);
+                double prdMs = Math.max(100.0, ins.get(2).getRuntimeValue());
+                double pos = (b.getInternalState1() + dtMs) % prdMs;
+                b.setInternalState1(pos);
+                double onMs = (duty / 100.0) * prdMs;
+                outs.get(0).setRuntimeValue(pos < onMs ? 1.0 : 0.0);
+            }
+            case "Control.Totalizer" -> {
+                boolean rst = ins.size() > 2 && ins.get(2).getRuntimeValue() != 0.0;
+                double tot = b.getInternalState1();
+                if (rst) tot = 0.0;
+                else {
+                    String tu = b.getCustomProperties().getOrDefault("TimeUnit", "per Second").toLowerCase();
+                    double div = tu.contains("hour") ? 3600.0 : (tu.contains("min") ? 60.0 : 1.0);
+                    tot += ins.get(1).getRuntimeValue() * ((dtMs * 0.001) / div);
+                }
+                b.setInternalState1(tot);
+                outs.get(0).setRuntimeValue(tot);
+            }
+            case "Main.System.ScanInfo" -> {
+                long scn = (long) b.getInternalState1() + 1L;
+                b.setInternalState1(scn);
+                if (outs.size() > 0) outs.get(0).setRuntimeValue(scn);
+                if (outs.size() > 1) outs.get(1).setRuntimeValue(scn == 1L ? 1.0 : 0.0);
+                if (outs.size() > 2) outs.get(2).setRuntimeValue(dtMs);
+                if (outs.size() > 3) outs.get(3).setRuntimeValue(1.0);
+                if (outs.size() > 4) outs.get(4).setRuntimeValue(1.0);
+                if (outs.size() > 5) outs.get(5).setRuntimeValue(0.0);
+                if (outs.size() > 6) outs.get(6).setRuntimeValue((scn * dtMs) / 1000.0);
+            }
+            case "Main.System.SetInfo" -> {
+                boolean trg = ins.get(1).getRuntimeValue() != 0.0;
+                boolean prev = b.isPrevTriggerState();
+                b.setPrevTriggerState(trg);
+                outs.get(0).setRuntimeValue((trg && !prev) ? 1.0 : 0.0);
+                if (outs.size() > 1) outs.get(1).setRuntimeValue(0.0);
             }
             case "Main.Timers.PulseGen" -> {
                 double tHi = Math.max(1.0, ins.get(1).getRuntimeValue());

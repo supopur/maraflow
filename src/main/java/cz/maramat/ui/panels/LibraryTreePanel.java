@@ -369,6 +369,7 @@ public class LibraryTreePanel extends JPanel {
             String[] topCategories = {
                     "Bool",
                     "Math",
+                    "Control",
                     "I/O",
                     "Communication",
                     "Main",
