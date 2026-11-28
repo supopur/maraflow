@@ -713,13 +713,27 @@ public final class MflwEmitter {
                 int r = inSlotAt(inSlots, firstArg + 2);
                 int pv = inSlotAt(inSlots, firstArg + 3);
                 int stIdx = nextStateIdx++;
-                writeWord(out, NativeMaraVm.OP_CTUD, 0, enSlot, q, cu);
-                writeU16(out, cd);
-                writeU16(out, r);
-                writeU16(out, pv);
-                writeU16(out, cv);
-                writeU16(out, stIdx);
-                writeU16(out, 0);
+                int ld = findInputSlotByShortName(b, inSlots, "LD");
+                int lv = findInputSlotByShortName(b, inSlots, "LV");
+                if (ld != 0) {
+                    writeWord(out, NativeMaraVm.OP_CTUD, 1, enSlot, q, cu);
+                    writeU16(out, cd);
+                    writeU16(out, r);
+                    writeU16(out, pv);
+                    writeU16(out, cv);
+                    writeU16(out, stIdx);
+                    writeU16(out, ld);
+                    writeU16(out, lv);
+                    writeU16(out, 0);
+                } else {
+                    writeWord(out, NativeMaraVm.OP_CTUD, 0, enSlot, q, cu);
+                    writeU16(out, cd);
+                    writeU16(out, r);
+                    writeU16(out, pv);
+                    writeU16(out, cv);
+                    writeU16(out, stIdx);
+                    writeU16(out, 0);
+                }
             }
             case "Main.Conversion.PackBits" -> {
                 int dst = blockPinSlot.getOrDefault(b.getId() + ":OUT:0", 0);
@@ -1218,12 +1232,16 @@ public final class MflwEmitter {
                 int cu = inSlotAt(inSlots, firstArg);
                 int r = inSlotAt(inSlots, firstArg + 1);
                 int pv = inSlotAt(inSlots, firstArg + 2);
+                int ld = findInputSlotByShortName(b, inSlots, "LD");
+                int lv = findInputSlotByShortName(b, inSlots, "LV");
                 int stIdx = nextStateIdx++;
                 writeWord(out, NativeMaraVm.OP_CTU, 0, enSlot, q, cu);
                 writeU16(out, r);
                 writeU16(out, pv);
                 writeU16(out, cv);
                 writeU16(out, stIdx);
+                writeU16(out, ld != 0 ? ld : NativeMaraVm.SLOT_ALWAYS_ENABLED);
+                writeU16(out, lv);
             }
             case "Main.Counters.CTD" -> {
                 int q = blockPinSlot.getOrDefault(b.getId() + ":OUT:0", 0);

@@ -35,6 +35,7 @@ public class CommunicationDialog extends JDialog {
     public enum Mode {
         SETTINGS_ONLY,
         UPLOAD,
+        UPLOAD_AND_WATCH,
         WATCH,
         SYNC_RTC,
         UNIT_CONFIG
@@ -81,6 +82,7 @@ public class CommunicationDialog extends JDialog {
     private CommunicationDialog(Frame owner, Project project, Mode mode, boolean headlessAutoRun) {
         super(owner, switch (mode) {
             case UPLOAD -> "Communication - Upload Bytecode to PLC";
+            case UPLOAD_AND_WATCH -> "Communication - Upload & Watch Mode";
             case WATCH -> "Communication - Connect Watch Mode";
             case SYNC_RTC -> "Communication - Set PLC RTC / Time";
             case UNIT_CONFIG -> "Communication - Connect to Unit";
@@ -159,7 +161,7 @@ public class CommunicationDialog extends JDialog {
         String password = getConfiguredPassword();
         MaraProtClient client = new MaraProtClient(transport, stationId);
 
-        if (mode == Mode.UPLOAD || mode == Mode.WATCH) {
+        if (mode == Mode.UPLOAD || mode == Mode.UPLOAD_AND_WATCH) {
             executeUploadWithProgress(client, password);
             return;
         }
@@ -238,6 +240,7 @@ public class CommunicationDialog extends JDialog {
         JPanel btnBar = new JPanel(new FlowLayout(FlowLayout.CENTER, 14, 2));
         String okLabel = switch (mode) {
             case UPLOAD -> "Upload";
+            case UPLOAD_AND_WATCH -> "Upload & Watch";
             case WATCH -> "Connect & Watch";
             case SYNC_RTC -> "Set RTC Time";
             case UNIT_CONFIG -> "Connect & Read";
@@ -383,7 +386,7 @@ public class CommunicationDialog extends JDialog {
         String password = getSelectedPassword();
         MaraProtClient client = new MaraProtClient(transport, stationId);
 
-        if (mode == Mode.UPLOAD || mode == Mode.WATCH) {
+        if (mode == Mode.UPLOAD || mode == Mode.UPLOAD_AND_WATCH) {
             executeUploadWithProgress(client, password);
             return;
         }
@@ -530,7 +533,7 @@ public class CommunicationDialog extends JDialog {
                 progressDlg.dispose();
                 try {
                     get();
-                    if (mode == Mode.WATCH) {
+                    if (mode == Mode.UPLOAD_AND_WATCH) {
                         connectedClient = client;
                     }
                     connectionSucceeded = true;

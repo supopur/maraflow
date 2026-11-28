@@ -1646,7 +1646,7 @@ public class MainWindow extends JFrame {
 
     private void actionUploadAndWatch() {
         if (!projectOpen) return;
-        CommunicationDialog commDlg = CommunicationDialog.runConfigured(this, project, CommunicationDialog.Mode.WATCH);
+        CommunicationDialog commDlg = CommunicationDialog.runConfigured(this, project, CommunicationDialog.Mode.UPLOAD_AND_WATCH);
         if (commDlg.isConnectionSucceeded()) {
             plcLogPanel.appendLog("Bytecode uploaded. Transitioning into PLC Watch Mode (MaraProt delta polling).");
             simEngine.enterWatchMode(project);

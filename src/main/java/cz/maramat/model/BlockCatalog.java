@@ -636,15 +636,15 @@ public final class BlockCatalog {
         ));
         reg(new BlockDefinition(
                 "Main.Timers.Counter", "Main/Timers", "Counter", "Cntr",
-                List.of(enPin(), pin("CU", "Count Up Edge", DataType.BOOL, "0"), pin("CD", "Count Down Edge", DataType.BOOL, "0"), pin("R", "Reset", DataType.BOOL, "0"), pin("PV", "Preset Value", DataType.INT, "10")),
+                List.of(enPin(), pin("CU", "Count Up Edge", DataType.BOOL, "0"), pin("CD", "Count Down Edge", DataType.BOOL, "0"), pin("R", "Reset", DataType.BOOL, "0"), pin("PV", "Preset Value", DataType.INT, "10"), pin("LD", "Load Value Trigger", DataType.BOOL, "0"), pin("LV", "Load Value", DataType.INT, "0")),
                 List.of(pin("Q", "Preset Reached", DataType.BOOL, "0"), pin("CV", "Current Count Value", DataType.INT, "0")),
-                3, 5, false, false, 0.30
+                3, 7, false, false, 0.30
         ));
         reg(new BlockDefinition(
                 "Main.Counters.CTU", "Main/Counters", "CTU", "CTU",
-                List.of(enPin(), pin("CU", "Count Up Edge", DataType.BOOL, "0"), pin("R", "Reset", DataType.BOOL, "0"), pin("PV", "Preset Value", DataType.INT, "10")),
+                List.of(enPin(), pin("CU", "Count Up Edge", DataType.BOOL, "0"), pin("R", "Reset", DataType.BOOL, "0"), pin("PV", "Preset Value", DataType.INT, "10"), pin("LD", "Load Value Trigger", DataType.BOOL, "0"), pin("LV", "Load Value", DataType.INT, "0")),
                 List.of(pin("Q", "Preset Reached", DataType.BOOL, "0"), pin("CV", "Current Count", DataType.INT, "0")),
-                3, 4, false, false, 0.25
+                3, 6, false, false, 0.25
         ));
         reg(new BlockDefinition(
                 "Main.Counters.CTD", "Main/Counters", "CTD", "CTD",

@@ -22,13 +22,18 @@ public interface MaraTransport extends Closeable {
     // Lists available serial / USB CDC port paths on the host OS.
     static List<String> listSerialPorts() {
         List<String> ports = new ArrayList<>();
-        for (SerialPort sp : SerialPort.getCommPorts()) {
-            String path = sp.getSystemPortPath();
-            if (path != null && !path.isBlank()) {
-                ports.add(path);
-            } else {
-                ports.add(sp.getSystemPortName());
+        boolean isWindows = System.getProperty("os.name", "").toLowerCase().contains("win");
+        try {
+            for (SerialPort sp : SerialPort.getCommPorts()) {
+                String path = isWindows ? sp.getSystemPortName() : sp.getSystemPortPath();
+                if (path != null && !path.isBlank()) {
+                    ports.add(path);
+                } else if (sp.getSystemPortName() != null && !sp.getSystemPortName().isBlank()) {
+                    ports.add(sp.getSystemPortName());
+                }
             }
+        } catch (Throwable ignored) {
+            // Native serial enumeration may fail on restricted Windows hosts; fall back to manual entry
         }
         return ports;
     }

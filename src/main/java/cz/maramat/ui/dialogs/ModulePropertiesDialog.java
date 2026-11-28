@@ -315,6 +315,24 @@ public class ModulePropertiesDialog extends JDialog {
                     uBox.setSelectedItem(v);
                     addRow(p, gbc, row++, "Time Base:", uBox);
                     specificControls.put(k, uBox);
+                } else if (k.equals("TableData") && "Control.LookupTable".equals(defId)) {
+                    JPanel lutPanel = new JPanel(new BorderLayout(6, 0));
+                    JTextField summaryField = new JTextField(formatLutSummary(v), 18);
+                    summaryField.setEditable(false);
+                    lutPanel.putClientProperty("lutTableData", v != null ? v : "");
+                    JButton editBtn = new JButton("Edit Table...");
+                    editBtn.addActionListener(ev -> {
+                        String curData = String.valueOf(lutPanel.getClientProperty("lutTableData"));
+                        String updated = openLutTableDialog(curData);
+                        if (updated != null) {
+                            lutPanel.putClientProperty("lutTableData", updated);
+                            summaryField.setText(formatLutSummary(updated));
+                        }
+                    });
+                    lutPanel.add(summaryField, BorderLayout.CENTER);
+                    lutPanel.add(editBtn, BorderLayout.EAST);
+                    addRow(p, gbc, row++, "Lookup Table:", lutPanel);
+                    specificControls.put(k, lutPanel);
                 } else if (k.equals("RetentiveEeprom")) {
                     JComboBox<String> retBox = new JComboBox<>(new String[]{"false", "true"});
                     retBox.setSelectedItem(v);
@@ -871,6 +889,8 @@ public class ModulePropertiesDialog extends JDialog {
                         block.getCustomProperties().put(key, val);
                     }
                 }
+            } else if (comp instanceof JPanel pnl && pnl.getClientProperty("lutTableData") instanceof String lutData) {
+                block.getCustomProperties().put(key, lutData);
             } else if (comp instanceof JPanel pnl && pnl.getClientProperty("digitCheckboxes") instanceof javax.swing.JCheckBox[] cbs) {
                 StringBuilder sb = new StringBuilder(4);
                 for (javax.swing.JCheckBox cb : cbs) {
@@ -1120,5 +1140,94 @@ public class ModulePropertiesDialog extends JDialog {
             }
             fireTableCellUpdated(rowIndex, columnIndex);
         }
+    }
+
+    private static String formatLutSummary(String rawData) {
+        if (rawData == null || rawData.isBlank()) return "0 entries";
+        String[] parts = rawData.split("[,;\\n]+");
+        int count = 0;
+        for (String p : parts) {
+            if (p.contains("=") || p.contains(":")) count++;
+        }
+        return count + (count == 1 ? " entry" : " entries");
+    }
+
+    private String openLutTableDialog(String currentData) {
+        javax.swing.table.DefaultTableModel model = new javax.swing.table.DefaultTableModel(
+                new String[]{"X (Input)", "Y (Output)"}, 0
+        );
+        if (currentData != null && !currentData.isBlank()) {
+            for (String tok : currentData.split("[,;\\n]+")) {
+                String t = tok.trim();
+                int eq = t.indexOf('=');
+                if (eq < 0) eq = t.indexOf(':');
+                if (eq > 0 && eq < t.length() - 1) {
+                    model.addRow(new Object[]{t.substring(0, eq).trim(), t.substring(eq + 1).trim()});
+                }
+            }
+        }
+        javax.swing.JTable table = new javax.swing.JTable(model);
+        table.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
+        table.setRowHeight(24);
+
+        JDialog dlg = new JDialog(this, "Edit Lookup Table (LUT)", true);
+        JPanel root = new JPanel(new BorderLayout(8, 8));
+        root.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
+        root.add(new javax.swing.JScrollPane(table), BorderLayout.CENTER);
+
+        JPanel rowBtns = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        JButton addBtn = new JButton("+ Row");
+        addBtn.addActionListener(e -> model.addRow(new Object[]{"0", "0"}));
+        JButton delBtn = new JButton("- Remove");
+        delBtn.addActionListener(e -> {
+            int sel = table.getSelectedRow();
+            if (sel >= 0) model.removeRow(sel);
+        });
+        JButton segBtn = new JButton("7-Seg Preset (0-9)");
+        segBtn.addActionListener(e -> {
+            model.setRowCount(0);
+            int[] seg = {63, 6, 91, 79, 102, 109, 125, 7, 127, 111};
+            for (int i = 0; i < seg.length; i++) {
+                model.addRow(new Object[]{Integer.toString(i), Integer.toString(seg[i])});
+            }
+        });
+        rowBtns.add(addBtn);
+        rowBtns.add(delBtn);
+        rowBtns.add(segBtn);
+
+        final String[] result = {null};
+        JPanel okCancel = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        JButton okBtn = new JButton("OK");
+        okBtn.addActionListener(e -> {
+            if (table.isEditing()) table.getCellEditor().stopCellEditing();
+            StringBuilder sb = new StringBuilder();
+            for (int r = 0; r < model.getRowCount(); r++) {
+                String xs = String.valueOf(model.getValueAt(r, 0)).trim();
+                String ys = String.valueOf(model.getValueAt(r, 1)).trim();
+                try {
+                    Double.parseDouble(xs);
+                    Double.parseDouble(ys);
+                    if (!sb.isEmpty()) sb.append(", ");
+                    sb.append(xs).append("=").append(ys);
+                } catch (NumberFormatException ignored) {}
+            }
+            result[0] = sb.toString();
+            dlg.dispose();
+        });
+        JButton cancelBtn = new JButton("Cancel");
+        cancelBtn.addActionListener(e -> dlg.dispose());
+        okCancel.add(okBtn);
+        okCancel.add(cancelBtn);
+
+        JPanel south = new JPanel(new BorderLayout());
+        south.add(rowBtns, BorderLayout.WEST);
+        south.add(okCancel, BorderLayout.EAST);
+        root.add(south, BorderLayout.SOUTH);
+
+        dlg.setContentPane(root);
+        dlg.setSize(460, 340);
+        dlg.setLocationRelativeTo(this);
+        dlg.setVisible(true);
+        return result[0];
     }
 }

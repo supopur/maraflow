@@ -2018,10 +2018,13 @@ public class SimulationEngine {
                 boolean cu = ins.get(1).getRuntimeValue() != 0.0;
                 boolean r = ins.get(2).getRuntimeValue() != 0.0;
                 int pv = (int) ins.get(3).getRuntimeValue();
+                boolean ld = ins.size() > 4 && ins.get(4).getRuntimeValue() != 0.0;
+                int lv = ins.size() > 5 ? (int) ins.get(5).getRuntimeValue() : 0;
                 boolean prev = b.isPrevTriggerState();
                 b.setPrevTriggerState(cu);
                 int cv = (int) b.getInternalState1();
                 if (r) cv = 0;
+                else if (ld) cv = lv;
                 else if (cu && !prev) cv++;
                 b.setInternalState1(cv);
                 outs.get(0).setRuntimeValue(cv >= pv ? 1.0 : 0.0);
@@ -2218,6 +2221,8 @@ public class SimulationEngine {
                 boolean cd = ins.get(2).getRuntimeValue() != 0.0;
                 boolean rst = ins.get(3).getRuntimeValue() != 0.0;
                 double pv = ins.get(4).getRuntimeValue();
+                boolean ld = ins.size() > 5 && ins.get(5).getRuntimeValue() != 0.0;
+                double lv = ins.size() > 6 ? ins.get(6).getRuntimeValue() : 0.0;
 
                 int prevFlags = (int) b.getInternalState2();
                 boolean prevCu = (prevFlags & 1) != 0;
@@ -2226,6 +2231,8 @@ public class SimulationEngine {
                 double cv = b.getInternalState1();
                 if (rst) {
                     cv = 0.0;
+                } else if (ld) {
+                    cv = lv;
                 } else {
                     if (cu && !prevCu) cv++;
                     if (cd && !prevCd && cv > 0) cv--;
