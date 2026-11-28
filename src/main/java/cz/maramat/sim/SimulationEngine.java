@@ -1205,6 +1205,15 @@ public class SimulationEngine {
                 for (int oi = 0; oi < b.getOutputs().size(); oi++) {
                     b.getOutputs().get(oi).setRuntimeValue(0.0);
                 }
+            } else if ("IO.ServoPwm".equals(defId)) {
+                String ch = b.getCustomProperties().getOrDefault("Channel", "PWM4");
+                setOperandValue(project, ch, 0.0);
+                if (b.getOutputs().size() > 1) {
+                    b.getOutputs().get(1).setRuntimeValue(0.0);
+                }
+            } else if ("IO.StepperCoil".equals(defId) || "IO.StepperStepDir".equals(defId)) {
+                if (b.getOutputs().size() > 1) b.getOutputs().get(1).setRuntimeValue(0.0);
+                if (b.getOutputs().size() > 2) b.getOutputs().get(2).setRuntimeValue(0.0);
             }
             return;
         }
@@ -1283,6 +1292,149 @@ public class SimulationEngine {
                 if (!outs.isEmpty()) {
                     outs.getFirst().setRuntimeValue(1.0);
                 }
+            }
+            case "IO.StepperCoil", "IO.StepperStepDir" -> {
+                boolean isCoil = "IO.StepperCoil".equals(defId);
+                boolean run = findInputVal(ins, "Run", 0.0) != 0.0;
+                long tgt = (long) findInputVal(ins, "Tgt", 0.0);
+                double spd = Math.max(0.0, findInputVal(ins, "Spd", isCoil ? 200.0 : 800.0));
+                boolean dir = findInputVal(ins, "Dir", 0.0) != 0.0;
+                boolean hld = isCoil && findInputVal(ins, "Hld", 0.0) != 0.0;
+                boolean rst = findInputVal(ins, "Rst", 0.0) != 0.0;
+                String ctrlMode = b.getCustomProperties().getOrDefault("CtrlMode", "Relative Steps");
+                double dtSec = Math.max(0.001, dtMs / 1000.0);
+
+                double pos = rst ? 0.0 : b.getInternalState1();
+                double rem = rst ? 0.0 : b.getInternalState2();
+                boolean prevRun = b.isPrevTriggerState();
+                b.setPrevTriggerState(run);
+                boolean busy = false;
+                boolean done = false;
+
+                if (ctrlMode.startsWith("Vel")) {
+                    if (run && spd > 0.0) {
+                        pos += (dir ? -1.0 : 1.0) * spd * dtSec;
+                        busy = true;
+                    }
+                } else if (ctrlMode.startsWith("Abs")) {
+                    double diff = tgt - pos;
+                    if (run && Math.abs(diff) >= 0.5 && spd > 0.0) {
+                        double step = Math.min(Math.abs(diff), spd * dtSec);
+                        pos += (diff > 0 ? step : -step);
+                        busy = Math.abs(tgt - pos) >= 0.5;
+                        done = !busy;
+                    } else if (run && Math.abs(diff) < 0.5) {
+                        pos = tgt;
+                        done = true;
+                    }
+                } else {
+                    if (run && !prevRun && tgt != 0 && spd > 0.0) {
+                        rem = (dir ? -tgt : tgt);
+                    }
+                    if (Math.abs(rem) >= 0.5 && spd > 0.0) {
+                        double step = Math.min(Math.abs(rem), spd * dtSec);
+                        double signedStep = (rem > 0 ? step : -step);
+                        pos += signedStep;
+                        rem -= signedStep;
+                        busy = Math.abs(rem) >= 0.5;
+                        done = !busy;
+                    }
+                }
+                b.setInternalState1(pos);
+                b.setInternalState2(rem);
+
+                if (isCoil) {
+                    int coilCount = Integer.parseInt(b.getCustomProperties().getOrDefault("CoilCount", "4").replaceAll("[^0-9]", ""));
+                    if (coilCount < 3 || coilCount > 5) coilCount = 4;
+                    String[] coilKeys = {"CoilA", "CoilB", "CoilC", "CoilD", "CoilE"};
+                    if (!busy && !hld) {
+                        for (int ci = 0; ci < coilCount; ci++) {
+                            setOperandValue(project, b.getCustomProperties().getOrDefault(coilKeys[ci], "None"), 0.0);
+                        }
+                    } else {
+                        int phase = Math.floorMod((int) Math.round(pos), coilCount);
+                        for (int ci = 0; ci < coilCount; ci++) {
+                            setOperandValue(project, b.getCustomProperties().getOrDefault(coilKeys[ci], "None"), ci == phase ? 1.0 : 0.0);
+                        }
+                    }
+                }
+
+                if (outs.size() > 0) outs.get(0).setRuntimeValue(Math.round(pos));
+                if (outs.size() > 1) outs.get(1).setRuntimeValue(busy ? 1.0 : 0.0);
+                if (outs.size() > 2) outs.get(2).setRuntimeValue(done ? 1.0 : 0.0);
+                if (outs.size() > 3) outs.get(3).setRuntimeValue(0.0);
+            }
+            case "IO.ServoPwm" -> {
+                String ch = b.getCustomProperties().getOrDefault("Channel", "PWM4");
+                double minVal = parseDoubleOr(b.getCustomProperties().get("MinVal"), 0.0);
+                double maxVal = parseDoubleOr(b.getCustomProperties().get("MaxVal"), 180.0);
+                double lo = Math.min(minVal, maxVal), hi = Math.max(minVal, maxVal);
+                double target = Math.max(lo, Math.min(hi, findInputVal(ins, "Pos", 90.0)));
+                double spd = Math.max(0.0, findInputVal(ins, "Spd", 0.0));
+                double dtSec = Math.max(0.001, dtMs / 1000.0);
+                double cur = (!b.isPrevTriggerState() || spd <= 0.0) ? target : b.getInternalState1();
+                if (b.isPrevTriggerState() && spd > 0.0) {
+                    double maxStep = spd * dtSec;
+                    double diff = target - cur;
+                    cur += Math.abs(diff) <= maxStep ? diff : (diff > 0 ? maxStep : -maxStep);
+                }
+                b.setPrevTriggerState(true);
+                b.setInternalState1(cur);
+                double span = maxVal - minVal;
+                double norm = Math.abs(span) > 1e-6 ? Math.max(0.0, Math.min(1.0, (cur - minVal) / span)) : 0.5;
+                int freqHz = (int) Math.max(20, parseDoubleOr(b.getCustomProperties().get("FreqHz"), 50.0));
+                double minUs = parseDoubleOr(b.getCustomProperties().get("MinUs"), 500.0);
+                double maxUs = parseDoubleOr(b.getCustomProperties().get("MaxUs"), 2500.0);
+                double pulseUs = minUs + norm * (maxUs - minUs);
+                double dutyPct = (pulseUs / (1_000_000.0 / freqHz)) * 100.0;
+                setOperandValue(project, ch, dutyPct);
+                if (outs.size() > 0) outs.get(0).setRuntimeValue(cur);
+                if (outs.size() > 1) outs.get(1).setRuntimeValue(1.0);
+            }
+            case "IO.Encoder" -> {
+                boolean rst = findInputVal(ins, "Rst", 0.0) != 0.0;
+                String pinA = b.getCustomProperties().getOrDefault("PinA", "DI4");
+                String pinB = b.getCustomProperties().getOrDefault("PinB", "DI5");
+                boolean a = getOperandValue(project, pinA) != 0.0;
+                boolean bSig = getOperandValue(project, pinB) != 0.0;
+                int ab = (a ? 2 : 0) | (bSig ? 1 : 0);
+                long cnt = rst ? 0L : (long) b.getInternalState1();
+                if (!b.isPrevTriggerState()) {
+                    b.setPrevTriggerState(true);
+                    b.setInternalState2(ab);
+                } else if (!rst) {
+                    int prevAb = (int) b.getInternalState2();
+                    int[] quad = {0, -1, 1, 0, 1, 0, 0, -1, -1, 0, 0, 1, 0, 1, -1, 0};
+                    cnt += quad[((prevAb & 3) << 2) | ab];
+                    b.setInternalState2(ab);
+                }
+                b.setInternalState1(cnt);
+                if (outs.size() > 0) outs.get(0).setRuntimeValue(cnt);
+                if (outs.size() > 1) outs.get(1).setRuntimeValue(0.0);
+            }
+            case "IO.Tachometer" -> {
+                boolean rst = findInputVal(ins, "Rst", 0.0) != 0.0;
+                String pin = b.getCustomProperties().getOrDefault("InputPin", "DI2");
+                boolean falling = "FALLING".equalsIgnoreCase(b.getCustomProperties().getOrDefault("TriggerEdge", "RISING"));
+                double ppr = Math.max(1.0, parseDoubleOr(b.getCustomProperties().get("PulsesPerRev"), 2.0));
+                boolean cur = getOperandValue(project, pin) != 0.0;
+                boolean prev = b.isPrevTriggerState();
+                b.setPrevTriggerState(cur);
+                boolean edge = falling ? (!cur && prev) : (cur && !prev);
+                long cnt = rst ? 0L : (long) b.getInternalState1();
+                double hz = rst ? 0.0 : b.getInternalState2();
+                if (edge && !rst) {
+                    cnt++;
+                    hz = 1000.0 / Math.max(1.0, dtMs);
+                } else if (!edge) {
+                    hz *= 0.85;
+                    if (hz < 0.05) hz = 0.0;
+                }
+                b.setInternalState1(cnt);
+                b.setInternalState2(hz);
+                if (outs.size() > 0) outs.get(0).setRuntimeValue((hz * 60.0) / ppr);
+                if (outs.size() > 1) outs.get(1).setRuntimeValue(hz);
+                if (outs.size() > 2) outs.get(2).setRuntimeValue(cnt);
             }
             case "Comm.REST.RestGet", "Comm.REST.RestPost" -> {
                 boolean isPost = defId.endsWith("Post");

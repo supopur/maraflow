@@ -36,6 +36,8 @@ public final class MflwEmitter {
     private int nextStateIdx = 0;
     private int nextMovAvgIdx = 0;
     private int nextPidIdx = 0;
+    private int nextStepperIdx = 0;
+    private int nextEncoderIdx = 0;
     private final Map<String, Integer> arrayNameToIdx = new LinkedHashMap<>();
     private final Map<String, Integer> regNameToSlot = new LinkedHashMap<>();
     private final Map<String, Integer> operandToSlot = new LinkedHashMap<>();
@@ -721,6 +723,127 @@ public final class MflwEmitter {
                 writeWord(out, NativeMaraVm.OP_IO_PWM, pwmFlags, enSlot, act, spec.dioNum());
                 writeU16(out, frq);
                 writeU16(out, dty);
+            }
+            case "IO.StepperCoil" -> {
+                int axisIdx = Math.min(nextStepperIdx++, 3);
+                int coilCount = parseIntPropOrDefault(b.getCustomProperties().get("CoilCount"), 4, 3, 5);
+                String stepMode = b.getCustomProperties().getOrDefault("StepMode", "Full-Step 2-Phase");
+                int seqBits = stepMode.startsWith("Half") ? 2 : (stepMode.startsWith("Wave") ? 1 : 0);
+                String ctrlMode = b.getCustomProperties().getOrDefault("CtrlMode", "Relative Steps");
+                int ctrlBits = ctrlMode.startsWith("Vel") ? 2 : (ctrlMode.startsWith("Abs") ? 1 : 0);
+                int flags = (coilCount & 0x03) | ((seqBits & 0x03) << 2) | ((ctrlBits & 0x03) << 4);
+                int posS = blockPinSlot.getOrDefault(b.getId() + ":OUT:0", 0);
+                int bsyS = blockPinSlot.getOrDefault(b.getId() + ":OUT:1", NativeMaraVm.SLOT_ALWAYS_ENABLED);
+                int dnS  = blockPinSlot.getOrDefault(b.getId() + ":OUT:2", NativeMaraVm.SLOT_ALWAYS_ENABLED);
+                int errS = blockPinSlot.getOrDefault(b.getId() + ":OUT:3", NativeMaraVm.SLOT_ALWAYS_ENABLED);
+                writeWord(out, NativeMaraVm.OP_STEPPER_COIL, flags, enSlot, posS, axisIdx);
+                writeU16(out, inSlotAt(inSlots, firstArg));     // Run
+                writeU16(out, inSlotAt(inSlots, firstArg + 1)); // Tgt
+                writeU16(out, inSlotAt(inSlots, firstArg + 2)); // Spd
+                writeU16(out, inSlotAt(inSlots, firstArg + 3)); // Acc
+                writeU16(out, inSlotAt(inSlots, firstArg + 4)); // Dir
+                writeU16(out, inSlotAt(inSlots, firstArg + 5)); // Hld
+                writeU16(out, inSlotAt(inSlots, firstArg + 6)); // Rst
+                writeU16(out, bsyS);
+                writeU16(out, dnS);
+                writeU16(out, errS);
+                out.write(parseOptionalDoByte(b.getCustomProperties().get("CoilA"), 2));
+                out.write(parseOptionalDoByte(b.getCustomProperties().get("CoilB"), 3));
+                out.write(parseOptionalDoByte(b.getCustomProperties().get("CoilC"), 13));
+                out.write(parseOptionalDoByte(b.getCustomProperties().get("CoilD"), 16));
+                out.write(parseOptionalDoByte(b.getCustomProperties().get("CoilE"), 0xFF));
+                out.write(0);
+                out.write(0);
+                out.write(0);
+            }
+            case "IO.StepperStepDir" -> {
+                int axisIdx = Math.min(nextStepperIdx++, 3);
+                String ctrlMode = b.getCustomProperties().getOrDefault("CtrlMode", "Relative Steps");
+                int ctrlBits = ctrlMode.startsWith("Vel") ? 2 : (ctrlMode.startsWith("Abs") ? 1 : 0);
+                boolean enLow = !"false".equalsIgnoreCase(b.getCustomProperties().getOrDefault("EnActiveLow", "true"));
+                int flags = (ctrlBits & 0x03) | (enLow ? 0x04 : 0);
+                int posS = blockPinSlot.getOrDefault(b.getId() + ":OUT:0", 0);
+                int bsyS = blockPinSlot.getOrDefault(b.getId() + ":OUT:1", NativeMaraVm.SLOT_ALWAYS_ENABLED);
+                int dnS  = blockPinSlot.getOrDefault(b.getId() + ":OUT:2", NativeMaraVm.SLOT_ALWAYS_ENABLED);
+                int errS = blockPinSlot.getOrDefault(b.getId() + ":OUT:3", NativeMaraVm.SLOT_ALWAYS_ENABLED);
+                writeWord(out, NativeMaraVm.OP_STEPPER_SD, flags, enSlot, posS, axisIdx);
+                writeU16(out, inSlotAt(inSlots, firstArg));     // Run
+                writeU16(out, inSlotAt(inSlots, firstArg + 1)); // Tgt
+                writeU16(out, inSlotAt(inSlots, firstArg + 2)); // Spd
+                writeU16(out, inSlotAt(inSlots, firstArg + 3)); // Acc
+                writeU16(out, inSlotAt(inSlots, firstArg + 4)); // Dir
+                writeU16(out, inSlotAt(inSlots, firstArg + 5)); // Rst
+                writeU16(out, bsyS);
+                writeU16(out, dnS);
+                writeU16(out, errS);
+                out.write(parseOptionalDoByte(b.getCustomProperties().get("StepPin"), 2));
+                out.write(parseOptionalDoByte(b.getCustomProperties().get("DirPin"), 3));
+                out.write(parseOptionalDoByte(b.getCustomProperties().get("EnPin"), 0xFF));
+                out.write(0);
+                out.write(0);
+                out.write(0);
+            }
+            case "IO.ServoPwm" -> {
+                var spec = cz.maramat.model.TargetPinMap.parsePwmChannel(
+                        b.getCustomProperties().getOrDefault("Channel", "PWM4"), false);
+                int freqHz = parseIntPropOrDefault(b.getCustomProperties().get("FreqHz"), 50, 20, 400);
+                int minUs  = parseIntPropOrDefault(b.getCustomProperties().get("MinUs"), 500, 200, 3000);
+                int maxUs  = parseIntPropOrDefault(b.getCustomProperties().get("MaxUs"), 2500, 200, 3000);
+                float minVal = (float) parseDoublePropOrDefault(b.getCustomProperties().get("MinVal"), 0.0);
+                float maxVal = (float) parseDoublePropOrDefault(b.getCustomProperties().get("MaxVal"), 180.0);
+                int curS = blockPinSlot.getOrDefault(b.getId() + ":OUT:0", 0);
+                int actS = blockPinSlot.getOrDefault(b.getId() + ":OUT:1", NativeMaraVm.SLOT_ALWAYS_ENABLED);
+                int stIdx = nextStateIdx++;
+                writeWord(out, NativeMaraVm.OP_SERVO_PWM, 0, enSlot, curS, spec.dioNum());
+                writeU16(out, inSlotAt(inSlots, firstArg));     // Pos
+                writeU16(out, inSlotAt(inSlots, firstArg + 1)); // Spd
+                writeU16(out, actS);
+                writeU16(out, freqHz);
+                writeU16(out, minUs);
+                writeU16(out, maxUs);
+                writeU16(out, stIdx);
+                writeU16(out, 0);
+                int minBits = Float.floatToRawIntBits(minVal);
+                int maxBits = Float.floatToRawIntBits(maxVal);
+                writeU16(out, minBits & 0xFFFF);
+                writeU16(out, (minBits >>> 16) & 0xFFFF);
+                writeU16(out, maxBits & 0xFFFF);
+                writeU16(out, (maxBits >>> 16) & 0xFFFF);
+            }
+            case "IO.Encoder" -> {
+                int encIdx = Math.min(nextEncoderIdx++, 3);
+                boolean swMode = b.getCustomProperties().getOrDefault("EncMode", "HW").startsWith("SW");
+                int pinA = parseOptionalDoByte(b.getCustomProperties().get("PinA"), 4);
+                int pinB = parseOptionalDoByte(b.getCustomProperties().get("PinB"), 5);
+                int cntS = blockPinSlot.getOrDefault(b.getId() + ":OUT:0", 0);
+                int velS = blockPinSlot.getOrDefault(b.getId() + ":OUT:1", NativeMaraVm.SLOT_ALWAYS_ENABLED);
+                writeWord(out, NativeMaraVm.OP_ENCODER, swMode ? 1 : 0, enSlot, cntS, encIdx);
+                writeU16(out, inSlotAt(inSlots, firstArg)); // Rst
+                writeU16(out, velS);
+                writeU16(out, pinA);
+                writeU16(out, pinB);
+                writeU16(out, 0);
+                writeU16(out, 0);
+            }
+            case "IO.Tachometer" -> {
+                int dioPin = parseOptionalDoByte(b.getCustomProperties().get("InputPin"), 2);
+                boolean falling = "FALLING".equalsIgnoreCase(b.getCustomProperties().getOrDefault("TriggerEdge", "RISING"));
+                int ppr = parseIntPropOrDefault(b.getCustomProperties().get("PulsesPerRev"), 2, 1, 1000);
+                int timeoutMs = parseIntPropOrDefault(b.getCustomProperties().get("TimeoutMs"), 1000, 50, 60000);
+                int minPulseUs = parseIntPropOrDefault(b.getCustomProperties().get("MinPulseUs"), 50, 0, 65535);
+                int rpmS = blockPinSlot.getOrDefault(b.getId() + ":OUT:0", 0);
+                int hzS  = blockPinSlot.getOrDefault(b.getId() + ":OUT:1", NativeMaraVm.SLOT_ALWAYS_ENABLED);
+                int cntS = blockPinSlot.getOrDefault(b.getId() + ":OUT:2", NativeMaraVm.SLOT_ALWAYS_ENABLED);
+                int stIdx = nextStateIdx++;
+                writeWord(out, NativeMaraVm.OP_TACHOMETER, falling ? 1 : 0, enSlot, rpmS, dioPin);
+                writeU16(out, inSlotAt(inSlots, firstArg)); // Rst
+                writeU16(out, hzS);
+                writeU16(out, cntS);
+                writeU16(out, stIdx);
+                writeU16(out, ppr);
+                writeU16(out, timeoutMs);
+                writeU16(out, minPulseUs);
+                writeU16(out, 0);
             }
             case "Comm.ModbusRTU.MbRtuRead", "Comm.ModbusRTU.MbRtuWrite" -> {
                 boolean isWrite = b.getDefinitionId().endsWith("Write");
@@ -1506,6 +1629,18 @@ public final class MflwEmitter {
             case FLOAT -> Integer.toUnsignedLong(Float.floatToRawIntBits((float) parsed));
         };
         initEntries.add(new InitEntry(slotId, rawBits));
+    }
+
+    private static int parseOptionalDoByte(String raw, int defVal) {
+        if (raw == null || raw.isBlank() || "None".equalsIgnoreCase(raw.trim())) return 0xFF;
+        String digits = raw.trim().replaceAll("[^0-9]", "");
+        if (digits.isEmpty()) return defVal;
+        try {
+            int n = Integer.parseInt(digits);
+            return (n >= 0 && n <= 254) ? n : defVal;
+        } catch (NumberFormatException e) {
+            return defVal;
+        }
     }
 
     private static boolean hasInputPin(BlockInstance b, String shortName) {

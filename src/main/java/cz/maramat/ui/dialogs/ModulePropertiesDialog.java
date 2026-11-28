@@ -378,7 +378,7 @@ public class ModulePropertiesDialog extends JDialog {
                 } else if (k.equals("Channel") && defId.startsWith("IO.")) {
                     String[] channels = buildChannelOptionsForBlock(defId);
                     JComboBox<String> chBox = new JComboBox<>(channels);
-                    chBox.setEditable(!"IO.PWM".equals(defId));
+                    chBox.setEditable(!"IO.PWM".equals(defId) && !"IO.ServoPwm".equals(defId));
                     chBox.setSelectedItem(v);
                     addRow(p, gbc, row++, "I/O Channel:", chBox);
                     specificControls.put(k, chBox);
@@ -407,6 +407,58 @@ public class ModulePropertiesDialog extends JDialog {
                         };
                         modeBox.addActionListener(ev -> syncPwmChannels.run());
                     }
+                } else if ((k.equals("CoilA") || k.equals("CoilB") || k.equals("CoilC") || k.equals("CoilD") || k.equals("StepPin") || k.equals("DirPin"))
+                        && defId.startsWith("IO.Stepper")) {
+                    JComboBox<String> doBox = new JComboBox<>(cz.maramat.model.TargetPinMap.doChannels());
+                    doBox.setSelectedItem(v);
+                    addRow(p, gbc, row++, k + ":", doBox);
+                    specificControls.put(k, doBox);
+                } else if ((k.equals("CoilE") || k.equals("EnPin")) && defId.startsWith("IO.Stepper")) {
+                    JComboBox<String> doOptBox = new JComboBox<>(cz.maramat.model.TargetPinMap.doChannelsWithNone());
+                    doOptBox.setSelectedItem(v);
+                    addRow(p, gbc, row++, k + ":", doOptBox);
+                    specificControls.put(k, doOptBox);
+                } else if (k.equals("CoilCount") && "IO.StepperCoil".equals(defId)) {
+                    JComboBox<String> ccBox = new JComboBox<>(new String[]{"4", "3", "5"});
+                    ccBox.setSelectedItem(v);
+                    addRow(p, gbc, row++, "Coil Count:", ccBox);
+                    specificControls.put(k, ccBox);
+                } else if (k.equals("StepMode") && "IO.StepperCoil".equals(defId)) {
+                    JComboBox<String> smBox = new JComboBox<>(new String[]{"Full-Step 2-Phase", "Wave 1-Phase", "Half-Step"});
+                    smBox.setSelectedItem(v);
+                    addRow(p, gbc, row++, "Step Mode:", smBox);
+                    specificControls.put(k, smBox);
+                } else if (k.equals("CtrlMode") && defId.startsWith("IO.Stepper")) {
+                    JComboBox<String> cmBox = new JComboBox<>(new String[]{"Relative Steps", "Absolute Pos", "Velocity"});
+                    cmBox.setSelectedItem(v);
+                    addRow(p, gbc, row++, "Control Mode:", cmBox);
+                    specificControls.put(k, cmBox);
+                } else if (k.equals("EnActiveLow") && "IO.StepperStepDir".equals(defId)) {
+                    JComboBox<String> eaBox = new JComboBox<>(new String[]{"true", "false"});
+                    eaBox.setSelectedItem(v);
+                    addRow(p, gbc, row++, "Enable Active Low:", eaBox);
+                    specificControls.put(k, eaBox);
+                } else if (k.equals("FreqHz") && "IO.ServoPwm".equals(defId)) {
+                    JComboBox<String> fqBox = new JComboBox<>(new String[]{"50", "100", "200", "333"});
+                    fqBox.setEditable(true);
+                    fqBox.setSelectedItem(v);
+                    addRow(p, gbc, row++, "PWM Freq (Hz):", fqBox);
+                    specificControls.put(k, fqBox);
+                } else if (k.equals("EncMode") && "IO.Encoder".equals(defId)) {
+                    JComboBox<String> emBox = new JComboBox<>(new String[]{"HW Timer (TIM3/TIM4)", "SW EXTI (Any DI)"});
+                    emBox.setSelectedItem(v);
+                    addRow(p, gbc, row++, "Encoder Mode:", emBox);
+                    specificControls.put(k, emBox);
+                } else if ((k.equals("PinA") || k.equals("PinB")) && "IO.Encoder".equals(defId)) {
+                    JComboBox<String> diBox = new JComboBox<>(cz.maramat.model.TargetPinMap.diChannels());
+                    diBox.setSelectedItem(v);
+                    addRow(p, gbc, row++, k + ":", diBox);
+                    specificControls.put(k, diBox);
+                } else if (k.equals("InputPin") && "IO.Tachometer".equals(defId)) {
+                    JComboBox<String> diBox = new JComboBox<>(cz.maramat.model.TargetPinMap.diChannels());
+                    diBox.setSelectedItem(v);
+                    addRow(p, gbc, row++, "Input Pin:", diBox);
+                    specificControls.put(k, diBox);
                 } else if (k.equals("DeviceAddressHex") && ("Comm.I2C.TMP75".equals(defId) || "Comm.I2C.BME280".equals(defId) || "Comm.I2C.SHT40".equals(defId))) {
                     String[] opts = switch (defId) {
                         case "Comm.I2C.BME280" -> new String[]{
@@ -591,6 +643,7 @@ public class ModulePropertiesDialog extends JDialog {
                         ? cz.maramat.model.TargetPinMap.softPwmChannels()
                         : cz.maramat.model.TargetPinMap.hwPwmChannels();
             }
+            case "IO.ServoPwm" -> cz.maramat.model.TargetPinMap.hwPwmChannels();
             default -> STM32_PIN_IDS;
         };
     }

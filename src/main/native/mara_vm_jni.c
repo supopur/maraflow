@@ -19,6 +19,8 @@ typedef struct {
     int32_t      ao[SIM_MAX_AO];
     float        pwmFreq[SIM_MAX_PWM];
     float        pwmDuty[SIM_MAX_PWM];
+    int64_t      stepperPos[VM_MAX_STEPPER_AXES];
+    int64_t      encCount[4];
 } NativeVmCtx_t;
 
 // Thread-local active context pointer so the C99 VmHalVtable_t callbacks
@@ -127,6 +129,51 @@ static int32_t sim_comm_exec(uint8_t busType, uint16_t descId, int64_t txVal, in
     return -1;
 }
 
+static bool sim_stepper_update(uint8_t axisIdx, uint8_t kind, uint8_t subMode, uint8_t ctrlMode,
+                               uint8_t enabled, uint8_t run, uint8_t dir, uint8_t hold, uint8_t rst,
+                               int64_t target, float speedHz, float accelHz2,
+                               const uint8_t *p_pins5,
+                               int64_t *p_pos, uint8_t *p_busy, uint8_t *p_done, uint8_t *p_err)
+{
+    (void)kind; (void)subMode; (void)hold; (void)accelHz2; (void)p_pins5;
+    if (g_tls_ctx == NULL || axisIdx >= VM_MAX_STEPPER_AXES) {
+        if (p_err != NULL) { *p_err = 1U; }
+        return false;
+    }
+    if (rst != 0U) { g_tls_ctx->stepperPos[axisIdx] = 0; }
+    uint8_t bsy = 0U, dn = 0U;
+    if (enabled != 0U && run != 0U && speedHz > 0.0f) {
+        if (ctrlMode == 1U) {
+            g_tls_ctx->stepperPos[axisIdx] = target;
+            dn = 1U;
+        } else if (ctrlMode == 2U) {
+            g_tls_ctx->stepperPos[axisIdx] += (dir != 0U) ? -1 : 1;
+            bsy = 1U;
+        } else {
+            g_tls_ctx->stepperPos[axisIdx] += (dir != 0U) ? -target : target;
+            dn = 1U;
+        }
+    }
+    if (p_pos  != NULL) { *p_pos  = g_tls_ctx->stepperPos[axisIdx]; }
+    if (p_busy != NULL) { *p_busy = bsy; }
+    if (p_done != NULL) { *p_done = dn; }
+    if (p_err  != NULL) { *p_err  = 0U; }
+    return true;
+}
+
+static bool sim_encoder_poll(uint8_t encIdx, uint8_t mode, uint16_t pinA, uint16_t pinB,
+                             uint8_t rst, int64_t *p_cnt, int32_t *p_vel)
+{
+    (void)mode; (void)pinA; (void)pinB;
+    if (g_tls_ctx == NULL || encIdx >= 4U) {
+        return false;
+    }
+    if (rst != 0U) { g_tls_ctx->encCount[encIdx] = 0; }
+    if (p_cnt != NULL) { *p_cnt = g_tls_ctx->encCount[encIdx]; }
+    if (p_vel != NULL) { *p_vel = 0; }
+    return true;
+}
+
 JNIEXPORT jlong JNICALL Java_cz_maramat_vm_NativeMaraVm_nativeCreate(JNIEnv *p_env, jclass cls)
 {
     (void)p_env;
@@ -146,9 +193,12 @@ JNIEXPORT jlong JNICALL Java_cz_maramat_vm_NativeMaraVm_nativeCreate(JNIEnv *p_e
         .time_micros     = NULL,
         .rtc_unix_sec    = NULL,
         .rng_next        = NULL,
-        .retentive_write = NULL,
-        .retentive_read  = NULL,
-        .comm_exec       = sim_comm_exec
+        .retentive_write  = NULL,
+        .retentive_read   = NULL,
+        .comm_exec        = sim_comm_exec,
+        .int_capture_poll = NULL,
+        .stepper_update   = sim_stepper_update,
+        .encoder_poll     = sim_encoder_poll
     };
 
     VM_Init(&p_ctx->vm, &hal);

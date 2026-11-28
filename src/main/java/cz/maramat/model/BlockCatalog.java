@@ -169,6 +169,71 @@ public final class BlockCatalog {
                 List.of(pin("Act", "Display Active", DataType.BOOL, "1")),
                 4, 4, false, false, 0.30
         ));
+        reg(new BlockDefinition(
+                "IO.StepperCoil", "I/O", "StepperCoil", "StpC",
+                List.of(
+                        enPin(),
+                        pin("Run", "Run / Trigger", DataType.BOOL, "0"),
+                        pin("Tgt", "Target / Steps", DataType.LONG, "0"),
+                        pin("Spd", "Speed (steps/s)", DataType.FLOAT, "200"),
+                        pin("Acc", "Accel (steps/s^2)", DataType.FLOAT, "500"),
+                        pin("Dir", "Direction", DataType.BOOL, "0"),
+                        pin("Hld", "Hold Torque", DataType.BOOL, "0"),
+                        pin("Rst", "Zero Position", DataType.BOOL, "0")
+                ),
+                List.of(
+                        pin("Pos", "Position (steps)", DataType.LONG, "0"),
+                        pin("Bsy", "Busy", DataType.BOOL, "0"),
+                        pin("Dn", "Done", DataType.BOOL, "0"),
+                        pin("Err", "Error", DataType.BOOL, "0")
+                ),
+                4, 8, false, false, 0.45
+        ));
+        reg(new BlockDefinition(
+                "IO.StepperStepDir", "I/O", "StepperStepDir", "StpSD",
+                List.of(
+                        enPin(),
+                        pin("Run", "Run / Trigger", DataType.BOOL, "0"),
+                        pin("Tgt", "Target / Steps", DataType.LONG, "0"),
+                        pin("Spd", "Speed (steps/s)", DataType.FLOAT, "800"),
+                        pin("Acc", "Accel (steps/s^2)", DataType.FLOAT, "2000"),
+                        pin("Dir", "Direction", DataType.BOOL, "0"),
+                        pin("Rst", "Zero Position", DataType.BOOL, "0")
+                ),
+                List.of(
+                        pin("Pos", "Position (steps)", DataType.LONG, "0"),
+                        pin("Bsy", "Busy", DataType.BOOL, "0"),
+                        pin("Dn", "Done", DataType.BOOL, "0"),
+                        pin("Err", "Error", DataType.BOOL, "0")
+                ),
+                4, 7, false, false, 0.45
+        ));
+        reg(new BlockDefinition(
+                "IO.ServoPwm", "I/O", "ServoPwm", "Servo",
+                List.of(
+                        enPin(),
+                        pin("Pos", "Target Position", DataType.FLOAT, "90"),
+                        pin("Spd", "Max Speed (units/s)", DataType.FLOAT, "0")
+                ),
+                List.of(
+                        pin("Cur", "Current Position", DataType.FLOAT, "90"),
+                        pin("Act", "Active", DataType.BOOL, "0")
+                ),
+                4, 3, false, false, 0.35
+        ));
+        reg(new BlockDefinition(
+                "IO.Tachometer", "I/O", "Tachometer", "Tach",
+                List.of(
+                        enPin(),
+                        pin("Rst", "Reset Count", DataType.BOOL, "0")
+                ),
+                List.of(
+                        pin("RPM", "Speed (RPM)", DataType.FLOAT, "0"),
+                        pin("Hz", "Frequency (Hz)", DataType.FLOAT, "0"),
+                        pin("Cnt", "Pulse Count", DataType.LONG, "0")
+                ),
+                4, 3, false, false, 0.30
+        ));
 
         // 4. Communication
         // Modbus RTU

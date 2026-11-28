@@ -99,6 +99,39 @@ public class BlockInstance {
             customProperties.put("SdaPin", "DIO3");
             customProperties.put("DisplayMode", "Number (Float / Int)");
             customProperties.put("DigitMask", "1111");
+        } else if (definitionId.equals("IO.StepperCoil")) {
+            customProperties.put("CoilCount", "4");
+            customProperties.put("CoilA", "DO2");
+            customProperties.put("CoilB", "DO3");
+            customProperties.put("CoilC", "DO13");
+            customProperties.put("CoilD", "DO16");
+            customProperties.put("CoilE", "None");
+            customProperties.put("StepMode", "Full-Step 2-Phase");
+            customProperties.put("CtrlMode", "Relative Steps");
+        } else if (definitionId.equals("IO.StepperStepDir")) {
+            customProperties.put("StepPin", "DO2");
+            customProperties.put("DirPin", "DO3");
+            customProperties.put("EnPin", "None");
+            customProperties.put("EnActiveLow", "true");
+            customProperties.put("CtrlMode", "Relative Steps");
+        } else if (definitionId.equals("IO.ServoPwm")) {
+            customProperties.put("Channel", "PWM4");
+            customProperties.put("FreqHz", "50");
+            customProperties.put("MinUs", "500");
+            customProperties.put("MaxUs", "2500");
+            customProperties.put("MinVal", "0");
+            customProperties.put("MaxVal", "180");
+        } else if (definitionId.equals("IO.Encoder")) {
+            customProperties.put("EncMode", "HW Timer (TIM3/TIM4)");
+            customProperties.put("PinA", "DI4");
+            customProperties.put("PinB", "DI5");
+            customProperties.put("CountsPerRev", "80");
+        } else if (definitionId.equals("IO.Tachometer")) {
+            customProperties.put("InputPin", "DI2");
+            customProperties.put("TriggerEdge", "RISING");
+            customProperties.put("PulsesPerRev", "2");
+            customProperties.put("TimeoutMs", "1000");
+            customProperties.put("MinPulseUs", "50");
         } else if (definitionId.startsWith("IO.")) {
             customProperties.put("HardwareChannel", "CH0 (PA0)");
         } else if (definitionId.startsWith("Comm.Modbus")) {

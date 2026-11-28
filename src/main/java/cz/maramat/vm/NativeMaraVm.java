@@ -92,6 +92,11 @@ public final class NativeMaraVm implements AutoCloseable {
     public static final int OP_IO_WRITE = 0x71;
     public static final int OP_IO_PWM = 0x72;
     public static final int OP_COMM_EXEC = 0x75;
+    public static final int OP_STEPPER_COIL = 0x76;
+    public static final int OP_STEPPER_SD = 0x77;
+    public static final int OP_SERVO_PWM = 0x78;
+    public static final int OP_ENCODER = 0x79;
+    public static final int OP_TACHOMETER = 0x7A;
 
     public static final int IO_DI = 0;
     public static final int IO_DO = 1;
