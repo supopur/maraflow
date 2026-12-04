@@ -121,7 +121,12 @@ public class PlcConfigDialog extends JDialog {
         tabs.setFont(AppFonts.uiBold());
         tabs.addTab("Unit Config", buildUnitConfigTab());
         tabs.addTab("Modbus Slave Map", buildModbusMapTab());
-        tabs.addTab("E-Stop", buildEStopTab());
+        if (onOpenPageCallback != null) {
+            tabs.addTab("E-Stop", buildEStopTab());
+        }
+        if (connectedClient != null) {
+            tabs.addTab("Diagnostics & Actions", buildDiagnosticsTab());
+        }
         root.add(tabs, BorderLayout.CENTER);
 
         JPanel btnBar = new JPanel(new FlowLayout(FlowLayout.CENTER, 14, 2));
@@ -722,5 +727,68 @@ public class PlcConfigDialog extends JDialog {
             }
             fireTableRowsUpdated(rowIndex, rowIndex);
         }
+    }
+
+    private JPanel buildDiagnosticsTab() {
+        JPanel tab = new JPanel(new BorderLayout(8, 8));
+        tab.setBorder(new EmptyBorder(10, 10, 10, 10));
+
+        JLabel diagLabel = new JLabel("Loading PLC diagnostics...");
+        tab.add(diagLabel, BorderLayout.CENTER);
+
+        Runnable refreshDiag = () -> {
+            try {
+                var info = connectedClient.getInfo();
+                var st = connectedClient.getVmStatus();
+                long rtcSec = connectedClient.getRtcUnixSec();
+                String stateName = switch (st.runState()) {
+                    case 0 -> "STOPPED";
+                    case 1 -> "RUNNING";
+                    case 2 -> "PAUSED";
+                    case 3 -> "FAULT";
+                    case 4 -> "E-STOP";
+                    default -> "UNKNOWN(" + st.runState() + ")";
+                };
+                String rtcStr = java.time.Instant.ofEpochSecond(rtcSec).toString();
+                diagLabel.setText("<html>"
+                        + "<b>Model:</b> " + info.modelName() + "<br>"
+                        + "<b>Firmware:</b> 0x" + String.format("%08X", info.fwVersion()) + "<br>"
+                        + "<b>VM State:</b> " + stateName + " (E-Stop: " + (st.estopActive() ? "ACTIVE" : "OK") + ")<br>"
+                        + "<b>Scan Count:</b> " + st.scanCount() + "<br>"
+                        + "<b>Last Fault:</b> code=" + st.lastFaultCode() + ", PC=0x" + String.format("%04X", st.lastFaultPc()) + "<br>"
+                        + "<b>PLC RTC (UTC):</b> " + rtcStr
+                        + "</html>");
+            } catch (Exception ex) {
+                diagLabel.setText("Failed to read diagnostics: " + ex.getMessage());
+            }
+        };
+        refreshDiag.run();
+
+        JPanel actions = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 4));
+        JButton refreshBtn = new JButton("Refresh");
+        refreshBtn.addActionListener(e -> refreshDiag.run());
+        JButton stopBtn = new JButton("Stop VM");
+        stopBtn.addActionListener(e -> {
+            try { connectedClient.controlVm(MaraProtClient.CTRL_STOP); refreshDiag.run(); } catch (Exception ignored) {}
+        });
+        JButton clrFaultBtn = new JButton("Clear Fault");
+        clrFaultBtn.addActionListener(e -> {
+            try { connectedClient.controlVm(MaraProtClient.CTRL_CLEAR_FAULT); refreshDiag.run(); } catch (Exception ignored) {}
+        });
+        JButton rstEstopBtn = new JButton("Reset E-Stop");
+        rstEstopBtn.addActionListener(e -> {
+            try { connectedClient.controlVm(MaraProtClient.CTRL_ESTOP_RESET); refreshDiag.run(); } catch (Exception ignored) {}
+        });
+        JButton syncRtcBtn = new JButton("Sync RTC Now");
+        syncRtcBtn.addActionListener(e -> {
+            try { connectedClient.setRtcUnixSec(java.time.Instant.now().getEpochSecond()); refreshDiag.run(); } catch (Exception ignored) {}
+        });
+        actions.add(refreshBtn);
+        actions.add(stopBtn);
+        actions.add(clrFaultBtn);
+        actions.add(rstEstopBtn);
+        actions.add(syncRtcBtn);
+        tab.add(actions, BorderLayout.SOUTH);
+        return tab;
     }
 }

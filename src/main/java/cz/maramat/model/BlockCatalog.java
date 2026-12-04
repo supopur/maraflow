@@ -37,44 +37,44 @@ public final class BlockCatalog {
                     "Bool." + b, "Bool", b, b,
                     List.of(enPin(), pin("X1", "Input 1", DataType.BOOL, "0"), pin("X2", "Input 2", DataType.BOOL, "0")),
                     List.of(pin("Y", "Logical Output", DataType.BOOL, "0")),
-                    3, 3, true, false, 0.08
+                    3, 3, true, false, 1.42
             ));
         }
         reg(new BlockDefinition(
                 "Bool.Not", "Bool", "Not", "Not",
                 List.of(enPin(), pin("X", "Input", DataType.BOOL, "0")),
                 List.of(pin("Y", "Inverted Output", DataType.BOOL, "0")),
-                3, 2, false, false, 0.06
+                3, 2, false, false, 1.04
         ));
         reg(new BlockDefinition(
                 "Bool.RS", "Bool", "RS", "RS",
                 List.of(enPin(), pin("S", "Set", DataType.BOOL, "0"), pin("R", "Reset", DataType.BOOL, "0")),
                 List.of(pin("Q", "Output", DataType.BOOL, "0"), pin("nQ", "Inverted Output", DataType.BOOL, "1")),
-                3, 3, false, false, 0.12
+                3, 3, false, false, 1.78
         ));
         reg(new BlockDefinition(
                 "Bool.SR", "Bool", "SR", "SR",
                 List.of(enPin(), pin("S", "Set", DataType.BOOL, "0"), pin("R", "Reset", DataType.BOOL, "0")),
                 List.of(pin("Q", "Output", DataType.BOOL, "0"), pin("nQ", "Inverted Output", DataType.BOOL, "1")),
-                3, 3, false, false, 0.12
+                3, 3, false, false, 1.78
         ));
         reg(new BlockDefinition(
                 "Bool.R_TRIG", "Bool", "R_TRIG", "R_TRG",
                 List.of(enPin(), pin("Clk", "Clock Input", DataType.BOOL, "0")),
                 List.of(pin("Q", "Rising Edge Pulse", DataType.BOOL, "0")),
-                3, 2, false, false, 0.12
+                3, 2, false, false, 1.13
         ));
         reg(new BlockDefinition(
                 "Bool.F_TRIG", "Bool", "F_TRIG", "F_TRG",
                 List.of(enPin(), pin("Clk", "Clock Input", DataType.BOOL, "0")),
                 List.of(pin("Q", "Falling Edge Pulse", DataType.BOOL, "0")),
-                3, 2, false, false, 0.12
+                3, 2, false, false, 1.13
         ));
         reg(new BlockDefinition(
                 "Bool.Toggle", "Bool", "Toggle", "Togl",
                 List.of(enPin(), pin("Clk", "Toggle Edge", DataType.BOOL, "0"), pin("S", "Set", DataType.BOOL, "0"), pin("R", "Reset", DataType.BOOL, "0")),
                 List.of(pin("Q", "Output", DataType.BOOL, "0"), pin("nQ", "Inverted Output", DataType.BOOL, "1")),
-                3, 4, false, false, 0.15
+                3, 4, false, false, 1.80
         ));
 
         // 2. Math
@@ -84,7 +84,7 @@ public final class BlockCatalog {
                     "Math." + m, "Math", m, m,
                     List.of(enPin(), pin("X1", "Operand 1", DataType.INT, "0"), pin("X2", "Operand 2", DataType.INT, "0")),
                     List.of(pin("Y", "Result", DataType.INT, "0")),
-                    3, 3, true, true, 0.18
+                    3, 3, true, true, 1.45
             ));
         }
         String[] mathBin = {"Div", "Mod", "Pow"};
@@ -93,24 +93,25 @@ public final class BlockCatalog {
                     "Math." + m, "Math", m, m,
                     List.of(enPin(), pin("A", "Dividend / Base", DataType.INT, "0"), pin("B", "Divisor / Exponent", DataType.INT, "1")),
                     List.of(pin("Y", "Result", DataType.INT, "0"), pin("Err", "Division By Zero Error", DataType.BOOL, "0")),
-                    3, 3, false, true, 0.35
+                    3, 3, false, true, "Pow".equals(m) ? 7.58 : 1.90
             ));
         }
         String[] mathUnary = {"Abs", "Neg", "Sqrt", "Sin", "Cos"};
         for (String m : mathUnary) {
             DataType dt = (m.equals("Sqrt") || m.equals("Sin") || m.equals("Cos")) ? DataType.FLOAT : DataType.INT;
+            double cost = m.equals("Sqrt") ? 1.66 : ((m.equals("Sin") || m.equals("Cos")) ? 2.67 : 1.20);
             reg(new BlockDefinition(
                     "Math." + m, "Math", m, m,
                     List.of(enPin(), pin("X", "Input Value", dt, "0")),
                     List.of(pin("Y", "Result", dt, "0")),
-                    3, 2, false, true, 0.45
+                    3, 2, false, true, cost
             ));
         }
         reg(new BlockDefinition(
                 "Math.Clamp", "Math", "Clamp", "Clamp",
                 List.of(enPin(), pin("In", "Input Value", DataType.INT, "0"), pin("Min", "Minimum Limit", DataType.INT, "0"), pin("Max", "Maximum Limit", DataType.INT, "100")),
                 List.of(pin("Y", "Clamped Output", DataType.INT, "0")),
-                3, 4, false, true, 0.20
+                3, 4, false, true, 1.60
         ));
         reg(new BlockDefinition(
                 "Math.Random", "Math", "Random", "Rnd",
@@ -134,7 +135,7 @@ public final class BlockCatalog {
                         pin("Ohi", "Output High", DataType.FLOAT, "10")
                 ),
                 List.of(pin("Y", "Scaled Output", DataType.FLOAT, "0")),
-                3, 6, false, true, 0.55
+                3, 6, false, true, 2.34
         ));
         reg(new BlockDefinition(
                 "Math.PID", "Math", "PID", "PID",
@@ -148,13 +149,13 @@ public final class BlockCatalog {
                         pin("Rst", "Reset Integrator", DataType.BOOL, "0")
                 ),
                 List.of(pin("Out", "Controller Output", DataType.FLOAT, "0")),
-                4, 7, false, false, 1.80
+                4, 7, false, false, 9.57
         ));
         reg(new BlockDefinition(
                 "Math.Bitwise", "Math", "Bitwise", "BitOp",
                 List.of(enPin(), pin("A", "Operand A", DataType.INT, "0"), pin("B", "Operand B / Bit", DataType.INT, "0")),
                 List.of(pin("Y", "Result", DataType.INT, "0")),
-                3, 3, false, false, 0.12
+                3, 3, false, false, 1.38
         ));
         String[] trigLog1 = {"Tan", "Asin", "Acos", "Ln", "Log10", "Exp"};
         for (String fn : trigLog1) {
@@ -162,14 +163,14 @@ public final class BlockCatalog {
                     "Math." + fn, "Math", fn, fn,
                     List.of(enPin(), pin("X", "Input", DataType.FLOAT, "0")),
                     List.of(pin("Y", "Result", DataType.FLOAT, "0")),
-                    3, 2, false, false, 0.45
+                    3, 2, false, false, 2.67
             ));
         }
         reg(new BlockDefinition(
                 "Math.Atan2", "Math", "Atan2", "Atan2",
                 List.of(enPin(), pin("Y", "Y Coordinate", DataType.FLOAT, "0"), pin("X", "X Coordinate", DataType.FLOAT, "1")),
                 List.of(pin("Out", "Angle (rad)", DataType.FLOAT, "0")),
-                3, 3, false, false, 0.50
+                3, 3, false, false, 3.50
         ));
 
         // 2b. Control
@@ -183,37 +184,37 @@ public final class BlockCatalog {
                         pin("Rst", "Reset to Input", DataType.BOOL, "0")
                 ),
                 List.of(pin("Out", "Ramped Output", DataType.FLOAT, "0")),
-                3, 5, false, false, 0.40
+                3, 5, false, false, 2.03
         ));
         reg(new BlockDefinition(
                 "Control.LookupTable", "Control", "LookupTable", "LUT",
                 List.of(enPin(), pin("X", "Lookup Input", DataType.FLOAT, "0")),
                 List.of(pin("Y", "Lookup Output", DataType.FLOAT, "0"), pin("Err", "Out of Range", DataType.BOOL, "0")),
-                3, 2, false, true, 0.50
+                3, 2, false, true, 2.95
         ));
         reg(new BlockDefinition(
                 "Control.Deadband", "Control", "Deadband", "Deadb",
                 List.of(enPin(), pin("In", "Input Signal", DataType.FLOAT, "0"), pin("DB", "Deadband Width", DataType.FLOAT, "1")),
                 List.of(pin("Out", "Filtered Output", DataType.FLOAT, "0")),
-                3, 3, false, false, 0.25
+                3, 3, false, false, 1.83
         ));
         reg(new BlockDefinition(
                 "Control.SplitRange", "Control", "SplitRange", "Split",
                 List.of(enPin(), pin("In", "Input (0..100%)", DataType.FLOAT, "50"), pin("Mid", "Split Point (%)", DataType.FLOAT, "50")),
                 List.of(pin("Y1", "Cool / Low (%)", DataType.FLOAT, "0"), pin("Y2", "Heat / High (%)", DataType.FLOAT, "0")),
-                3, 3, false, false, 0.30
+                3, 3, false, false, 1.90
         ));
         reg(new BlockDefinition(
                 "Control.PWM_SSR", "Control", "PWM_SSR", "SSR",
                 List.of(enPin(), pin("In", "Duty (0..100%)", DataType.FLOAT, "50"), pin("Prd", "Period (ms)", DataType.INT, "1000")),
                 List.of(pin("Q", "SSR Output", DataType.BOOL, "0")),
-                3, 3, false, false, 0.30
+                3, 3, false, false, 2.10
         ));
         reg(new BlockDefinition(
                 "Control.Totalizer", "Control", "Totalizer", "Total",
                 List.of(enPin(), pin("In", "Flow Rate", DataType.FLOAT, "0"), pin("Rst", "Reset Total", DataType.BOOL, "0")),
                 List.of(pin("Tot", "Accumulated Total", DataType.FLOAT, "0")),
-                3, 3, false, false, 0.30
+                3, 3, false, false, 1.86
         ));
 
         // 3. I/O (Hardware Target Aware)
@@ -221,13 +222,13 @@ public final class BlockCatalog {
                 "IO.IREF", "I/O", "IREF", "IREF",
                 List.of(),
                 List.of(pin("Y", "Input Reference", DataType.BOOL, "0")),
-                3, 1, false, false, 0.15
+                3, 1, false, false, 1.10
         ));
         reg(new BlockDefinition(
                 "IO.OREF", "I/O", "OREF", "OREF",
                 List.of(pin("X", "Output Reference", DataType.BOOL, "0")),
                 List.of(),
-                3, 1, false, false, 0.15
+                3, 1, false, false, 1.12
         ));
         reg(new BlockDefinition(
                 "IO.PWM", "I/O", "PWM", "PWM",
@@ -434,20 +435,20 @@ public final class BlockCatalog {
                     "Main.Comparators." + c, "Main/Comparators", c, c,
                     List.of(enPin(), pin("X1", "Left Operand", DataType.INT, "0"), pin("X2", "Right Operand", DataType.INT, "0")),
                     List.of(pin("Y", "Comparison Result", DataType.BOOL, "0")),
-                    3, 3, false, true, 0.12
+                    3, 3, false, true, 1.54
             ));
         }
         reg(new BlockDefinition(
                 "Main.Comparators.InRange", "Main/Comparators", "InRange", "InRng",
                 List.of(enPin(), pin("In", "Input Value", DataType.INT, "0"), pin("Min", "Lower Bound", DataType.INT, "0"), pin("Max", "Upper Bound", DataType.INT, "100")),
                 List.of(pin("Y", "Within Range", DataType.BOOL, "0")),
-                3, 4, false, true, 0.18
+                3, 4, false, true, 1.75
         ));
         reg(new BlockDefinition(
                 "Main.Comparators.Hysteresis", "Main/Comparators", "Hysteresis", "Hyst",
                 List.of(enPin(), pin("In", "Input Signal", DataType.FLOAT, "0"), pin("Lo", "Low Threshold", DataType.FLOAT, "10"), pin("Hi", "High Threshold", DataType.FLOAT, "20")),
                 List.of(pin("Y", "Schmitt Trigger Output", DataType.BOOL, "0")),
-                3, 4, false, true, 0.20
+                3, 4, false, true, 1.80
         ));
         // Conversion
         reg(new BlockDefinition(
@@ -492,13 +493,13 @@ public final class BlockCatalog {
                 "Main.Execution.ReadReg", "Main/Execution", "ReadReg", "RdReg",
                 List.of(enPin()),
                 List.of(pin("Out", "Register Value", DataType.INT, "0")),
-                3, 2, false, true, 0.15
+                3, 2, false, true, 1.30
         ));
         reg(new BlockDefinition(
                 "Main.Execution.WriteReg", "Main/Execution", "WriteReg", "WrReg",
                 List.of(enPin(), pin("In", "Value To Store", DataType.INT, "0")),
                 List.of(pin("Out", "Stored Register Value", DataType.INT, "0")),
-                3, 2, false, true, 0.18
+                3, 2, false, true, 1.30
         ));
         reg(new BlockDefinition(
                 "Main.Execution.Interrupt", "Main/Execution", "Interrupt", "IntCap",
@@ -510,7 +511,7 @@ public final class BlockCatalog {
                         pin("Val", "Captured Value", DataType.INT, "0"),
                         pin("Flg", "Interrupt Flag", DataType.BOOL, "0")
                 ),
-                4, 3, false, true, 0.25
+                4, 3, false, true, 2.50
         ));
         // Safety PLC / Emergency Stop Block
         reg(new BlockDefinition(
@@ -524,45 +525,45 @@ public final class BlockCatalog {
                         pin("Trip", "Tripped", DataType.BOOL, "0"),
                         pin("Src", "Channel Bitmask", DataType.INT, "0")
                 ),
-                4, 3, false, false, 0.20
+                4, 3, false, false, 2.00
         ));
         // Filters
         reg(new BlockDefinition(
                 "Main.Filters.MovingAvg", "Main/Filters", "MovingAvg", "MovAvg",
                 List.of(enPin(), pin("In", "Sample Input", DataType.FLOAT, "0"), pin("Rst", "Reset Window", DataType.BOOL, "0")),
                 List.of(pin("Y", "Filtered Average", DataType.FLOAT, "0")),
-                3, 3, false, false, 0.65
+                3, 3, false, false, 2.20
         ));
         reg(new BlockDefinition(
                 "Main.Filters.LowPass", "Main/Filters", "LowPass", "LPF",
                 List.of(enPin(), pin("In", "Input Signal", DataType.FLOAT, "0"), pin("Alp", "Smoothing Factor Alpha (0..1)", DataType.FLOAT, "0.1")),
                 List.of(pin("Y", "Filtered Output", DataType.FLOAT, "0")),
-                3, 3, false, false, 0.40
+                3, 3, false, false, 1.83
         ));
         reg(new BlockDefinition(
                 "Main.Filters.Debounce", "Main/Filters", "Debounce", "Debnc",
                 List.of(enPin(), pin("In", "Raw Boolean Input", DataType.BOOL, "0"), pin("Tms", "Debounce Time (ms)", DataType.INT, "50")),
                 List.of(pin("Y", "Debounced Output", DataType.BOOL, "0")),
-                3, 3, false, false, 0.25
+                3, 3, false, false, 1.83
         ));
         // Switches
         reg(new BlockDefinition(
                 "Main.Switches.Sel", "Main/Switches", "Sel", "Sel",
                 List.of(enPin(), pin("G", "Select Gate (0=X0, 1=X1)", DataType.BOOL, "0"), pin("X0", "Input 0", DataType.INT, "0"), pin("X1", "Input 1", DataType.INT, "0")),
                 List.of(pin("Y", "Selected Output", DataType.INT, "0")),
-                3, 4, false, true, 0.14
+                3, 4, false, true, 1.52
         ));
         reg(new BlockDefinition(
                 "Main.Switches.Mux", "Main/Switches", "Mux", "Mux",
                 List.of(enPin(), pin("Adr", "Input Address Index (0..N-1)", DataType.INT, "0"), pin("X0", "Channel 0", DataType.INT, "0"), pin("X1", "Channel 1", DataType.INT, "0")),
                 List.of(pin("Y", "Multiplexed Output", DataType.INT, "0")),
-                3, 4, true, true, 0.22
+                3, 4, true, true, 2.20
         ));
         reg(new BlockDefinition(
                 "Main.Switches.Demux", "Main/Switches", "Demux", "Demux",
                 List.of(enPin(), pin("Adr", "Output Address Index", DataType.INT, "0"), pin("In", "Input Signal", DataType.INT, "0")),
                 List.of(pin("Y0", "Output 0", DataType.INT, "0"), pin("Y1", "Output 1", DataType.INT, "0")),
-                3, 3, false, true, 0.22
+                3, 3, false, true, 2.20
         ));
         // Timers
         reg(new BlockDefinition(
@@ -620,37 +621,37 @@ public final class BlockCatalog {
                 "Main.Timers.Timer", "Main/Timers", "Timer", "Timer",
                 List.of(enPin(), pin("In", "Timer Start Input", DataType.BOOL, "0"), pin("PT", "Preset Time (ms)", DataType.INT, "1000")),
                 List.of(pin("Q", "Timer Output", DataType.BOOL, "0"), pin("ET", "Elapsed Time (ms)", DataType.INT, "0")),
-                3, 3, false, false, 0.35
+                3, 3, false, false, 2.20
         ));
         reg(new BlockDefinition(
                 "Main.Timers.TONR", "Main/Timers", "TONR", "TONR",
                 List.of(enPin(), pin("In", "Timer Enable Input", DataType.BOOL, "0"), pin("PT", "Preset Time (ms)", DataType.INT, "1000"), pin("R", "Reset", DataType.BOOL, "0")),
                 List.of(pin("Q", "Timer Output", DataType.BOOL, "0"), pin("ET", "Elapsed Time (ms)", DataType.INT, "0")),
-                3, 4, false, false, 0.35
+                3, 4, false, false, 1.99
         ));
         reg(new BlockDefinition(
                 "Main.Timers.WeeklySchedule", "Main/Timers", "WeeklySchedule", "WkSch",
                 List.of(enPin()),
                 List.of(pin("Q", "Schedule Active", DataType.BOOL, "0")),
-                3, 2, false, false, 0.30
+                3, 2, false, false, 3.20
         ));
         reg(new BlockDefinition(
                 "Main.Timers.Counter", "Main/Timers", "Counter", "Cntr",
                 List.of(enPin(), pin("CU", "Count Up Edge", DataType.BOOL, "0"), pin("CD", "Count Down Edge", DataType.BOOL, "0"), pin("R", "Reset", DataType.BOOL, "0"), pin("PV", "Preset Value", DataType.INT, "10"), pin("LD", "Load Value Trigger", DataType.BOOL, "0"), pin("LV", "Load Value", DataType.INT, "0")),
                 List.of(pin("Q", "Preset Reached", DataType.BOOL, "0"), pin("CV", "Current Count Value", DataType.INT, "0")),
-                3, 7, false, false, 0.30
+                3, 7, false, false, 2.84
         ));
         reg(new BlockDefinition(
                 "Main.Counters.CTU", "Main/Counters", "CTU", "CTU",
                 List.of(enPin(), pin("CU", "Count Up Edge", DataType.BOOL, "0"), pin("R", "Reset", DataType.BOOL, "0"), pin("PV", "Preset Value", DataType.INT, "10"), pin("LD", "Load Value Trigger", DataType.BOOL, "0"), pin("LV", "Load Value", DataType.INT, "0")),
                 List.of(pin("Q", "Preset Reached", DataType.BOOL, "0"), pin("CV", "Current Count", DataType.INT, "0")),
-                3, 6, false, false, 0.25
+                3, 6, false, false, 2.84
         ));
         reg(new BlockDefinition(
                 "Main.Counters.CTD", "Main/Counters", "CTD", "CTD",
                 List.of(enPin(), pin("CD", "Count Down Edge", DataType.BOOL, "0"), pin("LD", "Load Preset", DataType.BOOL, "0"), pin("PV", "Preset Value", DataType.INT, "10")),
                 List.of(pin("Q", "Zero Reached", DataType.BOOL, "0"), pin("CV", "Current Count", DataType.INT, "0")),
-                3, 4, false, false, 0.25
+                3, 4, false, false, 2.84
         ));
         reg(new BlockDefinition(
                 "Main.System.ScanInfo", "Main/System", "ScanInfo", "ScanI",
@@ -664,7 +665,7 @@ public final class BlockCatalog {
                         pin("Est", "E-Stop Active", DataType.BOOL, "0"),
                         pin("Up", "Uptime (s)", DataType.INT, "0")
                 ),
-                4, 7, false, false, 0.20
+                4, 7, false, false, 3.84
         ));
         reg(new BlockDefinition(
                 "Main.System.SetInfo", "Main/System", "SetInfo", "SetI",
@@ -675,7 +676,18 @@ public final class BlockCatalog {
                         pin("Stn", "Station ID", DataType.INT, "1")
                 ),
                 List.of(pin("Dn", "Done", DataType.BOOL, "0"), pin("Err", "Error", DataType.BOOL, "0")),
-                4, 4, false, false, 0.30
+                4, 4, false, false, 2.50
+        ));
+        reg(new BlockDefinition(
+                "Main.System.SystemCmd", "Main/System", "SystemCmd", "SysCmd",
+                List.of(
+                        enPin(),
+                        pin("Trg", "Rising Trigger", DataType.BOOL, "0"),
+                        pin("Cmd", "Command (Visual)", DataType.INT, "0"),
+                        pin("Arg", "Argument / Fault Code", DataType.INT, "0")
+                ),
+                List.of(pin("Dn", "Done", DataType.BOOL, "0"), pin("Err", "Error", DataType.BOOL, "0")),
+                4, 4, false, false, 2.50
         ));
 
         // 6. Macro Boundary Blocks

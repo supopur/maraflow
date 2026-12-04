@@ -43,9 +43,12 @@ public final class MflwEmitter {
     private final Map<String, Integer> operandToSlot = new LinkedHashMap<>();
     private final Map<Integer, String> slotToOperand = new LinkedHashMap<>();
     private final List<InitEntry> initEntries = new ArrayList<>();
+    private final Map<ConstKey, Integer> constPool = new HashMap<>();
+    private final java.util.Set<String> emittedIoReads = new java.util.HashSet<>();
     private Project currentProject;
 
     private record InitEntry(int slotId, long rawBits) {}
+    private record ConstKey(int vmType, long rawBits) {}
 
     private MflwEmitter() {}
 
@@ -55,18 +58,31 @@ public final class MflwEmitter {
 
     private EmittedProgram build(Project project) {
         this.currentProject = project;
+        Page dedicatedEStop = project.findEStopPage();
         // 1. Allocate output slots for all FBD blocks and record symbol mappings
         Map<String, Integer> blockPinSlot = new HashMap<>();
+        Map<String, Integer> irefThreadSlot = new HashMap<>();
         for (Page page : project.getPages()) {
             if (page.isMacro() || page.getLanguage() != IecLanguage.FBD) continue;
+            boolean isEStopPage = (page == dedicatedEStop || page.isEStopPage());
             for (BlockInstance b : page.getAllBlockInstances()) {
+                int tid = isEStopPage ? 0 : Math.clamp(b.getThreadId(), 1, 5);
                 for (int i = 0; i < b.getOutputs().size(); i++) {
                     PinInstance out = b.getOutputs().get(i);
-                    int slotId = allocSlot(out.getDataType());
+                    int slotId;
+                    if (b.isInputRef() && i == 0 && !out.isNegated()) {
+                        String ioCh = b.getIoRefLabel().trim().toUpperCase();
+                        String cacheKey = tid + ":" + ioCh;
+                        slotId = !ioCh.isBlank()
+                                ? irefThreadSlot.computeIfAbsent(cacheKey, k -> allocSlot(out.getDataType()))
+                                : allocSlot(out.getDataType());
+                    } else {
+                        slotId = allocSlot(out.getDataType());
+                    }
                     String key = b.getName() + "." + out.getShortName();
                     blockPinSlot.put(b.getId() + ":OUT:" + i, slotId);
                     operandToSlot.put(key, slotId);
-                    slotToOperand.put(slotId, key);
+                    slotToOperand.putIfAbsent(slotId, key);
                     if (b.isInputRef()) {
                         String ioCh = b.getIoRefLabel();
                         if (!ioCh.isBlank()) {
@@ -107,7 +123,6 @@ public final class MflwEmitter {
             threadStreams[t] = new ByteArrayOutputStream();
         }
 
-        Page dedicatedEStop = project.findEStopPage();
         for (Page page : project.getPages()) {
             if (page.isMacro()) continue;
             boolean isEStopPage = (page == dedicatedEStop || page.isEStopPage());
@@ -629,17 +644,14 @@ public final class MflwEmitter {
                 int selSlot = inSlotAt(inSlots, firstArg);
                 int dataCount = Math.max(0, inSlots.length - (firstArg + 1));
                 if (dataCount > 0) {
-                    int loSlot = allocSlot(DataType.INT);
-                    addInitEntry(loSlot, DataType.INT, "0");
-                    int hiSlot = allocSlot(DataType.INT);
-                    addInitEntry(hiSlot, DataType.INT, Integer.toString(dataCount - 1));
+                    int loSlot = getOrAllocConstSlot(DataType.INT, "0");
+                    int hiSlot = getOrAllocConstSlot(DataType.INT, Integer.toString(dataCount - 1));
                     int clampedSel = allocSlot(DataType.INT);
                     writeWord(out, NativeMaraVm.OP_CLAMP, 0, enSlot, clampedSel, selSlot);
                     writeU16(out, loSlot);
                     writeU16(out, hiSlot);
                     for (int idx = 0; idx < dataCount; idx++) {
-                        int idxConstSlot = allocSlot(DataType.INT);
-                        addInitEntry(idxConstSlot, DataType.INT, Integer.toString(idx));
+                        int idxConstSlot = getOrAllocConstSlot(DataType.INT, Integer.toString(idx));
                         int condSlot = allocSlot(DataType.BOOL);
                         writeWord(out, NativeMaraVm.OP_CMP_EQ, 0, enSlot, condSlot, clampedSel);
                         writeU16(out, idxConstSlot);
@@ -651,12 +663,10 @@ public final class MflwEmitter {
             case "Main.Switches.Demux" -> {
                 int adrSlot = inSlotAt(inSlots, firstArg);
                 int inS = inSlotAt(inSlots, firstArg + 1);
-                int zeroSlot = allocSlot(DataType.INT);
-                addInitEntry(zeroSlot, DataType.INT, "0");
+                int zeroSlot = getOrAllocConstSlot(DataType.INT, "0");
                 for (int idx = 0; idx < b.getOutputs().size(); idx++) {
                     int outSlot = blockPinSlot.getOrDefault(b.getId() + ":OUT:" + idx, 0);
-                    int idxConstSlot = allocSlot(DataType.INT);
-                    addInitEntry(idxConstSlot, DataType.INT, Integer.toString(idx));
+                    int idxConstSlot = getOrAllocConstSlot(DataType.INT, Integer.toString(idx));
                     int eqSlot = allocSlot(DataType.BOOL);
                     writeWord(out, NativeMaraVm.OP_CMP_EQ, 0, enSlot, eqSlot, adrSlot);
                     writeU16(out, idxConstSlot);
@@ -793,6 +803,12 @@ public final class MflwEmitter {
             case "IO.IREF" -> {
                 int dst = blockPinSlot.getOrDefault(b.getId() + ":OUT:0", 0);
                 String ref = b.getIoRefLabel();
+                boolean neg = !b.getOutputs().isEmpty() && b.getOutputs().getFirst().isNegated();
+                String cacheKey = b.getThreadId() + ":" + ref.trim().toUpperCase();
+                if (!neg && !ref.isBlank() && !emittedIoReads.add(cacheKey)) {
+                    // Already read this channel into the shared slot in this thread
+                    return;
+                }
                 int ch = parseIoChannel(ref);
                 int kind = isAnalogRef(ref) ? NativeMaraVm.IO_AI : NativeMaraVm.IO_DI;
                 writeWord(out, NativeMaraVm.OP_IO_READ, kind, NativeMaraVm.SLOT_ALWAYS_ENABLED, dst, ch);
@@ -1355,6 +1371,30 @@ public final class MflwEmitter {
                 writeU16(out, err);
                 writeU16(out, stIdx);
             }
+            case "Main.System.SystemCmd" -> {
+                int dn = blockPinSlot.getOrDefault(b.getId() + ":OUT:0", 0);
+                int err = blockPinSlot.getOrDefault(b.getId() + ":OUT:1", NativeMaraVm.SLOT_ALWAYS_ENABLED);
+                int trg = inSlotAt(inSlots, firstArg);
+                // firstArg + 1 is visual-only Cmd pin; Arg is firstArg + 2
+                int arg = inSlotAt(inSlots, firstArg + 2);
+                String cmdStr = b.getCustomProperties().getOrDefault("SysCmd", "FAULT").trim().toUpperCase();
+                int cmdCode = switch (cmdStr) {
+                    case "STOP" -> 1;
+                    case "PAUSE" -> 2;
+                    case "ESTOP" -> 3;
+                    case "CLEAR_RETENTIVE" -> 4;
+                    case "FLUSH_RETENTIVE" -> 5;
+                    case "REBOOT" -> 6;
+                    case "ENTER_DFU" -> 7;
+                    default -> 0; // FAULT
+                };
+                int stIdx = nextStateIdx++;
+                writeWord(out, NativeMaraVm.OP_SYSTEM_CMD, cmdCode, enSlot, dn, trg);
+                writeU16(out, arg);
+                writeU16(out, err);
+                writeU16(out, stIdx);
+                writeU16(out, 0);
+            }
             default -> {
                 if (id.startsWith("Macro.User.")) {
                     emitMacroInstance(out, b, id.substring("Macro.User.".length()), enSlot, firstArg, inSlots, blockPinSlot);
@@ -1506,6 +1546,11 @@ public final class MflwEmitter {
             }
 
             @Override
+            public int allocConstSlot(DataType dt, String valStr) {
+                return getOrAllocConstSlot(dt, valStr);
+            }
+
+            @Override
             public int allocStateIdx() {
                 return nextStateIdx++;
             }
@@ -1558,6 +1603,11 @@ public final class MflwEmitter {
             @Override
             public void addConstInit(int slotId, DataType dt, String valStr) {
                 addInitEntry(slotId, dt, valStr);
+            }
+
+            @Override
+            public int allocConstSlot(DataType dt, String valStr) {
+                return getOrAllocConstSlot(dt, valStr);
             }
 
             @Override
@@ -1858,16 +1908,32 @@ public final class MflwEmitter {
             return resultSlot;
         }
         if (pin == null) return 0;
-        int constSlot = allocSlot(pin.getDataType());
         String constVal = pin.getConstantValue();
         if (negate) {
             double v = pin.getDataType().toNumericValue(constVal);
             constVal = (v == 0.0) ? "1" : "0";
         }
-        addInitEntry(constSlot, pin.getDataType(), constVal);
+        int constSlot = getOrAllocConstSlot(pin.getDataType(), constVal);
         String key = b.getName() + "." + pin.getShortName();
         operandToSlot.putIfAbsent(key, constSlot);
         return constSlot;
+    }
+
+    private int getOrAllocConstSlot(DataType dt, String valStr) {
+        int vmType = switch (dt) {
+            case BOOL -> NativeMaraVm.TYPE_BOOL;
+            case INT -> NativeMaraVm.TYPE_INT;
+            case LONG -> NativeMaraVm.TYPE_LONG;
+            case FLOAT -> NativeMaraVm.TYPE_FLOAT;
+        };
+        long rawBits = parseRawBits(dt, valStr);
+        return constPool.computeIfAbsent(new ConstKey(vmType, rawBits), k -> {
+            int s = allocSlot(dt);
+            if (rawBits != 0L) {
+                initEntries.add(new InitEntry(s, rawBits));
+            }
+            return s;
+        });
     }
 
     private int allocSlot(DataType dt) {
@@ -1881,7 +1947,7 @@ public final class MflwEmitter {
         return NativeMaraVm.makeSlotId(type, idx);
     }
 
-    private void addInitEntry(int slotId, DataType dt, String valStr) {
+    private static long parseRawBits(DataType dt, String valStr) {
         double parsed = 0.0;
         if (valStr != null && !valStr.isBlank()) {
             try {
@@ -1890,13 +1956,19 @@ public final class MflwEmitter {
                 else parsed = Double.parseDouble(valStr.trim());
             } catch (NumberFormatException ignored) {}
         }
-        long rawBits = switch (dt) {
+        return switch (dt) {
             case BOOL -> (parsed != 0.0) ? 1L : 0L;
             case INT -> Integer.toUnsignedLong((int) Math.round(parsed));
             case LONG -> Math.round(parsed);
             case FLOAT -> Integer.toUnsignedLong(Float.floatToRawIntBits((float) parsed));
         };
-        initEntries.add(new InitEntry(slotId, rawBits));
+    }
+
+    private void addInitEntry(int slotId, DataType dt, String valStr) {
+        long rawBits = parseRawBits(dt, valStr);
+        if (rawBits != 0L) {
+            initEntries.add(new InitEntry(slotId, rawBits));
+        }
     }
 
     private static int parseOptionalDoByte(String raw, int defVal) {

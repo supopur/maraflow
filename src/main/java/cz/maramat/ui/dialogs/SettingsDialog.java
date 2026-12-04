@@ -57,6 +57,7 @@ public class SettingsDialog extends JDialog {
     private JComboBox<String> defaultBaudCombo;
     private JTextField defaultPortField;
     private JComboBox<String> restSimModeCombo;
+    private JComboBox<String> rtcDefaultActionCombo;
 
     private JCheckBox stIntelliSenseChk;
     private JCheckBox stAutoPopupChk;
@@ -321,6 +322,8 @@ public class SettingsDialog extends JDialog {
         defaultPortField = new JTextField(settings.getDefaultSerialPort(), 14);
         restSimModeCombo = new JComboBox<>(new String[]{"Real client", "Simulate"});
         restSimModeCombo.setSelectedItem(settings.getRestSimMode());
+        rtcDefaultActionCombo = new JComboBox<>(new String[]{"Ask", "Always sync", "Never sync"});
+        rtcDefaultActionCombo.setSelectedItem(settings.getRtcDefaultAction());
 
         int r = 0;
         gbc.gridx = 0; gbc.gridy = r; gbc.weightx = 0.0;
@@ -345,6 +348,12 @@ public class SettingsDialog extends JDialog {
         p.add(new JLabel("REST Block Simulation Mode:"), gbc);
         gbc.gridx = 1; gbc.weightx = 1.0;
         p.add(restSimModeCombo, gbc);
+        r++;
+
+        gbc.gridx = 0; gbc.gridy = r; gbc.weightx = 0.0;
+        p.add(new JLabel("RTC Drift Default Action:"), gbc);
+        gbc.gridx = 1; gbc.weightx = 1.0;
+        p.add(rtcDefaultActionCombo, gbc);
         r++;
 
         pushToTop(p, gbc, r);
@@ -447,6 +456,7 @@ public class SettingsDialog extends JDialog {
         settings.setDefaultBaudRate((String) defaultBaudCombo.getSelectedItem());
         settings.setDefaultSerialPort(defaultPortField.getText().trim());
         settings.setRestSimMode((String) restSimModeCombo.getSelectedItem());
+        settings.setRtcDefaultAction((String) rtcDefaultActionCombo.getSelectedItem());
 
         if (stIntelliSenseChk != null) {
             settings.setStIntelliSenseEnabled(stIntelliSenseChk.isSelected());

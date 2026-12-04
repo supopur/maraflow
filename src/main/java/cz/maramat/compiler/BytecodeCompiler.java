@@ -25,11 +25,11 @@ import java.util.Map;
 public final class BytecodeCompiler {
 
     public static final int TARGET_SRAM_MAX_BYTES = 131_072;      // STM32F407 128 KiB Main SRAM
-    public static final int TARGET_SRAM_FW_BYTES = 82_096;        // Static firmware .data+.bss+heap/stack (-Os)
+    public static final int TARGET_SRAM_FW_BYTES = 90_720;        // Static firmware .data+.bss+heap/stack (Opt-2)
     public static final int TARGET_CCMRAM_MAX_BYTES = 65_536;     // STM32F407 64 KiB CCMRAM
-    public static final int TARGET_CCMRAM_FW_BYTES = 59_824;      // Static g_plc_hal_vm + g_plc_hal_prot
+    public static final int TARGET_CCMRAM_FW_BYTES = 57_752;      // Static g_plc_hal_vm + g_plc_hal_prot (Opt-2)
     public static final int TARGET_FLASH_MAX_BYTES = 524_288;     // STM32F407 512 KiB Flash
-    public static final int TARGET_FLASH_FW_BYTES = 196_256;      // Static firmware .text+.rodata+.data (-Os)
+    public static final int TARGET_FLASH_FW_BYTES = 182_932;      // Static firmware .text+.rodata+.data (Opt-3)
     public static final int TARGET_VM_IMAGE_MAX_BYTES = 28_672;   // VM_MAX_IMAGE_BYTES (28 KiB)
     public static final int TARGET_EEPROM_MAX_BYTES = 32_768;     // BL24C256A 32 KiB I2C EEPROM
     public static final int TARGET_VM_SLOT_RAM_MAX_BYTES = 20_480; // 2048B+4096B+2048B+4096B+8192B state
@@ -74,6 +74,7 @@ public final class BytecodeCompiler {
         int typeCastCount = 0;
 
         EStopConfig eStopCfg = project.getEStopConfig();
+        java.util.Set<String> seenIrefKeys = new java.util.HashSet<>();
         if (eStopCfg.isEnabled()) {
             flashBytes += 24;
             logs.add("Info: Safety PLC E-Stop supervision enabled (" + eStopCfg.getMode().getDisplayName() + ").");
@@ -188,8 +189,14 @@ public final class BytecodeCompiler {
                 }
 
                 BlockDefinition def = BlockCatalog.getById(b.getDefinitionId());
-                double costUs = (def != null) ? def.getEstimatedCostUs() : 0.25;
+                double costUs = (def != null) ? def.getEstimatedCostUs() : 1.50;
                 int tid = Math.clamp(b.getThreadId(), 1, 5);
+                if (b.isInputRef()) {
+                    String ioKey = tid + ":" + b.getIoRefLabel().trim().toUpperCase();
+                    if (!seenIrefKeys.add(ioKey)) {
+                        costUs = 0.0;
+                    }
+                }
                 threadUs[tid] += costUs;
                 flashBytes += 12 + (b.getInputs().size() * 4) + (b.getOutputs().size() * 2);
             }

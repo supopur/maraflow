@@ -842,7 +842,12 @@ public final class FbdRenderer {
                 drawPinLabelWithOverline(g2, pinFm, sName, bx + 2, py, g, pin.isNegated());
 
                 if (!page.isInputPinConnected(b.getId(), i)) {
-                    String constText = "(=" + pin.getConstantValue() + ")";
+                    String rawConst = (pin.getVisualLabel() != null && !pin.getVisualLabel().isBlank())
+                            ? pin.getVisualLabel()
+                            : pin.getConstantValue();
+                    String constText = (pin.getVisualLabel() != null && !pin.getVisualLabel().isBlank())
+                            ? ("[" + rawConst + "]")
+                            : ("(=" + rawConst + ")");
                     int cw = Math.max(2 * g, pinFm.stringWidth(constText) + 4);
                     int cx = bx - cw;
                     g2.setColor(Color.WHITE);

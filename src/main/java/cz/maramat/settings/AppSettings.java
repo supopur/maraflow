@@ -57,6 +57,7 @@ public final class AppSettings {
 
     // Communication Defaults & Remembered Inputs
     private String defaultCommMethod = "USB (CDC)";
+    private String rtcDefaultAction = "Ask";
     private String defaultBaudRate = "115200";
     private String defaultSerialPort = "/dev/ttyACM0";
     private boolean commConfigured = false;
@@ -342,6 +343,18 @@ public final class AppSettings {
         this.defaultCommMethod = defaultCommMethod;
     }
 
+    public String getRtcDefaultAction() {
+        return rtcDefaultAction;
+    }
+
+    public void setRtcDefaultAction(String rtcDefaultAction) {
+        if ("Always sync".equals(rtcDefaultAction) || "Never sync".equals(rtcDefaultAction)) {
+            this.rtcDefaultAction = rtcDefaultAction;
+        } else {
+            this.rtcDefaultAction = "Ask";
+        }
+    }
+
     public String getDefaultBaudRate() {
         return defaultBaudRate;
     }
@@ -492,6 +505,7 @@ public final class AppSettings {
             showExecInfoByDefault = Boolean.parseBoolean(props.getProperty("showExecInfoByDefault", String.valueOf(showExecInfoByDefault)));
             autoBundleBus = Boolean.parseBoolean(props.getProperty("autoBundleBus", String.valueOf(autoBundleBus)));
             defaultCommMethod = props.getProperty("defaultCommMethod", defaultCommMethod);
+            setRtcDefaultAction(props.getProperty("rtcDefaultAction", rtcDefaultAction));
             defaultBaudRate = props.getProperty("defaultBaudRate", defaultBaudRate);
             defaultSerialPort = props.getProperty("defaultSerialPort", defaultSerialPort);
             commConfigured = Boolean.parseBoolean(props.getProperty("commConfigured", "false"));
@@ -562,6 +576,7 @@ public final class AppSettings {
         props.setProperty("defaultThreadId", String.valueOf(defaultThreadId));
         props.setProperty("scopeMaxSamples", String.valueOf(scopeMaxSamples));
         props.setProperty("defaultCommMethod", defaultCommMethod);
+        props.setProperty("rtcDefaultAction", rtcDefaultAction);
         props.setProperty("defaultBaudRate", defaultBaudRate);
         props.setProperty("defaultSerialPort", defaultSerialPort);
         props.setProperty("commConfigured", String.valueOf(commConfigured));

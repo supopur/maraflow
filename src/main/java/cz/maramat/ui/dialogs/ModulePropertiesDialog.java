@@ -315,6 +315,14 @@ public class ModulePropertiesDialog extends JDialog {
                     uBox.setSelectedItem(v);
                     addRow(p, gbc, row++, "Time Base:", uBox);
                     specificControls.put(k, uBox);
+                } else if (k.equals("SysCmd")) {
+                    JComboBox<String> cmdBox = new JComboBox<>(new String[]{
+                            "FAULT", "STOP", "PAUSE", "ESTOP",
+                            "CLEAR_RETENTIVE", "FLUSH_RETENTIVE", "REBOOT", "ENTER_DFU"
+                    });
+                    cmdBox.setSelectedItem(v);
+                    addRow(p, gbc, row++, "System Command:", cmdBox);
+                    specificControls.put(k, cmdBox);
                 } else if (k.equals("TableData") && "Control.LookupTable".equals(defId)) {
                     JPanel lutPanel = new JPanel(new BorderLayout(6, 0));
                     JTextField summaryField = new JTextField(formatLutSummary(v), 18);
@@ -917,6 +925,8 @@ public class ModulePropertiesDialog extends JDialog {
             int maxOuts = block.getOutputs().size();
             page.getWires().removeIf(w -> (w.getTargetBlockId().equals(block.getId()) && w.getTargetPinIndex() >= maxIns)
                     || (w.getSourceBlockId().equals(block.getId()) && w.getSourcePinIndex() >= maxOuts));
+        } else if ("Main.System.SystemCmd".equals(block.getDefinitionId())) {
+            block.syncSystemCmdVisualPin();
         }
 
         page.updateWiresForBlock(block);

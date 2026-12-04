@@ -763,12 +763,6 @@ public class MainWindow extends JFrame {
         JMenuItem addEStopItem = new JMenuItem("Add Dedicated E-Stop Safety Page (!EStop)...");
         addEStopItem.addActionListener(e -> pageTabBar.addDedicatedEStopPage());
         projectMenu.add(addEStopItem);
-
-        projectMenu.addSeparator();
-
-        JMenuItem plcCfgItem = new JMenuItem("Unit Config...");
-        plcCfgItem.addActionListener(e -> actionOpenPlcConfig());
-        projectMenu.add(plcCfgItem);
         bar.add(projectMenu);
 
         // 5. Communication
@@ -779,6 +773,10 @@ public class MainWindow extends JFrame {
             dlg.setVisible(true);
         });
         commMenu.add(commSettingsItem);
+
+        JMenuItem plcCfgItem = new JMenuItem("Unit Config...");
+        plcCfgItem.addActionListener(e -> actionOpenPlcConfig());
+        commMenu.add(plcCfgItem);
 
         JMenuItem uploadItem = new JMenuItem("Upload to PLC...");
         uploadItem.addActionListener(e -> actionUpload());
@@ -1760,21 +1758,23 @@ public class MainWindow extends JFrame {
     }
 
     private void actionOpenPlcConfig() {
-        if (!projectOpen) return;
-        CommunicationDialog connDlg = CommunicationDialog.runConfigured(this, project, CommunicationDialog.Mode.UNIT_CONFIG);
+        Project targetProj = (projectOpen && project != null) ? project : new Project();
+        CommunicationDialog connDlg = CommunicationDialog.runConfigured(this, targetProj, CommunicationDialog.Mode.UNIT_CONFIG);
         if (!connDlg.isConnectionSucceeded()) {
             return;
         }
-        PlcConfigDialog dlg = new PlcConfigDialog(this, project, page -> {
+        PlcConfigDialog dlg = new PlcConfigDialog(this, targetProj, projectOpen ? (page -> {
             pageTabBar.rebuildTabs();
             int idx = project.getPages().indexOf(page);
             if (idx >= 0) {
                 pageTabBar.setActivePageIndex(idx);
             }
-        }, connDlg.getConnectedClient());
+        }) : null, connDlg.getConnectedClient());
         dlg.setVisible(true);
-        pageTabBar.rebuildTabs();
-        refreshTitles();
+        if (projectOpen) {
+            pageTabBar.rebuildTabs();
+            refreshTitles();
+        }
     }
 
     private void actionOpenSettings() {

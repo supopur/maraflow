@@ -56,6 +56,11 @@ public final class MaraProtClient implements Closeable {
             int maxMtuBytes, int vmState, int activeProgCrc32, int projectHash, String modelName
     ) {}
 
+    public record VmStatus(
+            int runState, boolean estopActive, int estopMask, long scanCount,
+            int[] threadActualUs, int lastFaultCode, int lastFaultPc
+    ) {}
+
     public record WatchUpdate(
             int newEpoch, int vmState, boolean estopActive, Map<Integer, byte[]> changedSlots
     ) {}
@@ -130,6 +135,23 @@ public final class MaraProtClient implements Closeable {
         while (nameLen < 24 && resp[20 + nameLen] != 0) nameLen++;
         String modelName = new String(resp, 20, nameLen, StandardCharsets.US_ASCII);
         return new PlcInfo(protoVer, modelId, fwVer, trKind, maxMtu, vmState, progCrc, projHash, modelName);
+    }
+
+    public synchronized VmStatus getVmStatus() throws IOException {
+        byte[] resp = transceive(OP_VM_STATUS, new byte[0], 1000);
+        if (resp.length < 32) throw new IOException("Invalid VM_STATUS response");
+        ByteBuffer bb = ByteBuffer.wrap(resp).order(ByteOrder.LITTLE_ENDIAN);
+        int runState = bb.get(0) & 0xFF;
+        boolean estop = (bb.get(1) & 0xFF) != 0;
+        int estopMask = bb.getShort(2) & 0xFFFF;
+        long scanCount = Integer.toUnsignedLong(bb.getInt(4));
+        int[] tUs = new int[6];
+        for (int i = 0; i < 5; i++) {
+            tUs[i + 1] = bb.getInt(8 + (i * 4));
+        }
+        int faultCode = bb.getShort(28) & 0xFFFF;
+        int faultPc = bb.getShort(30) & 0xFFFF;
+        return new VmStatus(runState, estop, estopMask, scanCount, tUs, faultCode, faultPc);
     }
 
     public synchronized void controlVm(int action) throws IOException {

@@ -2179,6 +2179,14 @@ public class SimulationEngine {
                 outs.get(0).setRuntimeValue((trg && !prev) ? 1.0 : 0.0);
                 if (outs.size() > 1) outs.get(1).setRuntimeValue(0.0);
             }
+            case "Main.System.SystemCmd" -> {
+                boolean trg = ins.get(1).getRuntimeValue() != 0.0;
+                boolean prev = b.isPrevTriggerState();
+                b.setPrevTriggerState(trg);
+                boolean fired = trg && !prev;
+                outs.get(0).setRuntimeValue(fired ? 1.0 : 0.0);
+                if (outs.size() > 1) outs.get(1).setRuntimeValue(0.0);
+            }
             case "Main.Timers.PulseGen" -> {
                 double tHi = Math.max(1.0, ins.get(1).getRuntimeValue());
                 double tLo = Math.max(1.0, ins.get(2).getRuntimeValue());

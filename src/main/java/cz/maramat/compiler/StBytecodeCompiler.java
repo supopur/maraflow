@@ -14,6 +14,11 @@ final class StBytecodeCompiler {
     interface SlotAllocator {
         int allocTempSlot(DataType dt);
         void addConstInit(int slotId, DataType dt, String valStr);
+        default int allocConstSlot(DataType dt, String valStr) {
+            int s = allocTempSlot(dt);
+            addConstInit(s, dt, valStr);
+            return s;
+        }
         int allocStateIdx();
         void emitIoReadPrefix(String name, int slotId);
         void emitIoWriteSuffix(String name, int slotId);
@@ -531,21 +536,15 @@ final class StBytecodeCompiler {
             return e;
         }
         if (match(Tok.TRUE)) {
-            int s = allocator.allocTempSlot(DataType.BOOL);
-            allocator.addConstInit(s, DataType.BOOL, "1");
-            return s;
+            return allocator.allocConstSlot(DataType.BOOL, "1");
         }
         if (match(Tok.FALSE)) {
-            int s = allocator.allocTempSlot(DataType.BOOL);
-            allocator.addConstInit(s, DataType.BOOL, "0");
-            return s;
+            return allocator.allocConstSlot(DataType.BOOL, "0");
         }
         if (peek().type == Tok.NUMBER) {
             String txt = next().text;
             DataType dt = txt.contains(".") ? DataType.FLOAT : DataType.INT;
-            int s = allocator.allocTempSlot(dt);
-            allocator.addConstInit(s, dt, txt);
-            return s;
+            return allocator.allocConstSlot(dt, txt);
         }
         if (peek().type == Tok.IDENT) {
             String rawName = next().text;

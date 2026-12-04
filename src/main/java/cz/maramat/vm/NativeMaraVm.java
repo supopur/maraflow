@@ -112,6 +112,7 @@ public final class NativeMaraVm implements AutoCloseable {
     public static final int OP_TOTALIZER = 0x69;
     public static final int OP_SCAN_INFO = 0x6A;
     public static final int OP_SET_INFO = 0x6B;
+    public static final int OP_SYSTEM_CMD = 0x6C;
     public static final int OP_IO_READ = 0x70;
     public static final int OP_IO_WRITE = 0x71;
     public static final int OP_IO_PWM = 0x72;

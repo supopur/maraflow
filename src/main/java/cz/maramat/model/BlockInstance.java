@@ -206,6 +206,9 @@ public class BlockInstance {
             customProperties.put("MinOffMs", "50");
         } else if (definitionId.equals("Control.Totalizer")) {
             customProperties.put("TimeUnit", "per Second");
+        } else if (definitionId.equals("Main.System.SystemCmd")) {
+            customProperties.put("SysCmd", "FAULT");
+            syncSystemCmdVisualPin();
         } else if (definitionId.startsWith("Visual.Vars.")) {
             customProperties.put("InputType", definitionId.endsWith("BoolVar") ? "Switch" : "Slider");
             customProperties.put("SwitchMode", "Toggle");
@@ -515,6 +518,17 @@ public class BlockInstance {
         return np;
     }
 
+    public void syncSystemCmdVisualPin() {
+        if (!"Main.System.SystemCmd".equals(definitionId)) return;
+        String cmd = customProperties.getOrDefault("SysCmd", "FAULT").trim().toUpperCase();
+        for (PinInstance p : inputs) {
+            if ("Cmd".equals(p.getShortName())) {
+                p.setVisualLabel(cmd);
+                break;
+            }
+        }
+    }
+
     public void configureDemuxOutputs(int count) {
         if (!"Main.Switches.Demux".equals(definitionId)) return;
         int n = Math.clamp(count, 2, 16);
@@ -588,6 +602,8 @@ public class BlockInstance {
             try {
                 configureDemuxOutputs(Integer.parseInt(customProperties.get("OutputCount").trim()));
             } catch (NumberFormatException ignored) {}
+        } else if ("Main.System.SystemCmd".equals(definitionId)) {
+            syncSystemCmdVisualPin();
         }
     }
 

@@ -8,6 +8,7 @@ public class PinInstance {
     private String constantValue;
     private double runtimeValue;
     private boolean negated;
+    private String visualLabel;
 
     public PinInstance(String shortName, String fullName, DataType dataType, boolean input, String defaultConstant) {
         setShortName(shortName);
@@ -23,7 +24,16 @@ public class PinInstance {
         PinInstance p = new PinInstance(shortName, fullName, dataType, input, constantValue);
         p.negated = this.negated;
         p.runtimeValue = this.runtimeValue;
+        p.visualLabel = this.visualLabel;
         return p;
+    }
+
+    public String getVisualLabel() {
+        return visualLabel;
+    }
+
+    public void setVisualLabel(String visualLabel) {
+        this.visualLabel = visualLabel;
     }
 
     public String getShortName() {

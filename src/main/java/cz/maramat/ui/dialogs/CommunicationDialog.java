@@ -4,6 +4,8 @@ import cz.maramat.comm.MaraProtClient;
 import cz.maramat.comm.MaraTransport;
 import cz.maramat.compiler.BytecodeCompiler;
 import cz.maramat.compiler.MflwEmitter;
+import cz.maramat.compiler.SlotMapFile;
+import java.io.IOException;
 import cz.maramat.model.Project;
 import cz.maramat.settings.AppSettings;
 import cz.maramat.ui.icons.VectorIcons;
@@ -40,6 +42,8 @@ public class CommunicationDialog extends JDialog {
         SYNC_RTC,
         UNIT_CONFIG
     }
+
+    private static volatile String sessionRtcAction = null; // null, "SYNC", or "SKIP"
 
     private boolean connectionSucceeded = false;
     private MaraProtClient connectedClient;
@@ -175,13 +179,13 @@ public class CommunicationDialog extends JDialog {
                 client.close();
             } else if (mode == Mode.UNIT_CONFIG) {
                 client.getInfo();
-                checkAndPromptRtcDrift(client);
+                checkAndPromptRtcDrift(client, this);
                 client.readUnitConfig(project.getUnitConfig());
                 try { client.readModbusMap(project.getUnitConfig()); } catch (Exception ignored) {}
                 this.connectedClient = client;
             } else {
                 client.getInfo();
-                checkAndPromptRtcDrift(client);
+                checkAndPromptRtcDrift(client, this);
                 this.compiledProgram = BytecodeCompiler.compileProgram(project);
                 this.connectedClient = client;
             }
@@ -400,13 +404,13 @@ public class CommunicationDialog extends JDialog {
                 client.close();
             } else if (mode == Mode.UNIT_CONFIG) {
                 client.getInfo();
-                checkAndPromptRtcDrift(client);
+                checkAndPromptRtcDrift(client, this);
                 client.readUnitConfig(project.getUnitConfig());
                 try { client.readModbusMap(project.getUnitConfig()); } catch (Exception ignored) {}
                 this.connectedClient = client;
             } else {
                 client.getInfo();
-                checkAndPromptRtcDrift(client);
+                checkAndPromptRtcDrift(client, this);
                 this.compiledProgram = BytecodeCompiler.compileProgram(project);
                 this.connectedClient = client;
             }
@@ -423,7 +427,7 @@ public class CommunicationDialog extends JDialog {
         }
     }
 
-    private void checkAndPromptRtcDrift(MaraProtClient client) {
+    private void checkAndPromptRtcDrift(MaraProtClient client, java.awt.Component parentComp) {
         try {
             long plcSec = client.getRtcUnixSec();
             long pcSec = java.time.Instant.now().getEpochSecond();
@@ -432,23 +436,53 @@ public class CommunicationDialog extends JDialog {
             if (absDiff <= 30L) {
                 return;
             }
+            if ("SYNC".equals(sessionRtcAction)) {
+                client.setRtcUnixSec(java.time.Instant.now().getEpochSecond());
+                return;
+            }
+            if ("SKIP".equals(sessionRtcAction)) {
+                return;
+            }
+            String defAction = AppSettings.get().getRtcDefaultAction();
+            if ("Always sync".equals(defAction)) {
+                client.setRtcUnixSec(java.time.Instant.now().getEpochSecond());
+                return;
+            }
+            if ("Never sync".equals(defAction)) {
+                return;
+            }
+
             String formatted = formatDurationSeconds(absDiff);
             String direction = (diff > 0L) ? "behind PC clock" : "ahead of PC clock";
             final boolean[] shouldSync = {false};
             Runnable prompt = () -> {
+                javax.swing.JCheckBox rememberChk = new javax.swing.JCheckBox("Remember for this session");
+                JPanel msgPanel = new JPanel(new BorderLayout(0, 8));
+                msgPanel.add(new JLabel("<html>PLC RTC differs from PC clock by <b>" + formatted + "</b> (" + direction + ").<br>"
+                        + "Do you want to synchronize the PLC clock to this PC?</html>"), BorderLayout.CENTER);
+                msgPanel.add(rememberChk, BorderLayout.SOUTH);
+
                 Object[] options = {"Sync PLC Clock", "Don't Sync"};
-                int choice = JOptionPane.showOptionDialog(
-                        this,
-                        "PLC RTC differs from PC clock by " + formatted + " (" + direction + ").\n"
-                                + "Do you want to synchronize the PLC clock to this PC?",
-                        "PLC Clock Drift Detected",
-                        JOptionPane.YES_NO_OPTION,
+                JOptionPane pane = new JOptionPane(
+                        msgPanel,
                         JOptionPane.WARNING_MESSAGE,
+                        JOptionPane.YES_NO_OPTION,
                         null,
                         options,
                         options[0]
                 );
-                shouldSync[0] = (choice == 0);
+                java.awt.Window ownerWin = (parentComp instanceof java.awt.Window w && w.isShowing())
+                        ? w
+                        : (this.isShowing() ? this : getOwner());
+                JDialog driftDlg = pane.createDialog(ownerWin, "PLC Clock Drift Detected");
+                driftDlg.setAlwaysOnTop(true);
+                driftDlg.setModal(true);
+                driftDlg.setVisible(true);
+                Object val = pane.getValue();
+                shouldSync[0] = options[0].equals(val);
+                if (rememberChk.isSelected()) {
+                    sessionRtcAction = shouldSync[0] ? "SYNC" : "SKIP";
+                }
             };
             if (SwingUtilities.isEventDispatchThread()) {
                 prompt.run();
@@ -504,11 +538,17 @@ public class CommunicationDialog extends JDialog {
                 client.authenticate(password);
                 SwingUtilities.invokeLater(() -> statusLbl.setText("Uploading bytecode (" + image.length + " B)..."));
                 client.getInfo();
-                checkAndPromptRtcDrift(client);
+                checkAndPromptRtcDrift(client, progressDlg);
                 client.uploadImage(image, true, pct -> {
                     int sent = (int) ((pct / 100.0) * image.length);
                     publish(new int[]{pct, sent});
                 });
+                try {
+                    // Maraview's Web HMI export maps tags to VM slots through this file.
+                    SlotMapFile.write(project.getProjectFile(), compiledProgram);
+                } catch (IOException ex) {
+                    System.err.println("Could not write slot map: " + ex.getMessage());
+                }
                 if (!project.getUnitConfig().getModbusSlaveMap().isEmpty()) {
                     try { client.writeModbusMap(project.getUnitConfig(), project); } catch (Exception ignored) {}
                 }
