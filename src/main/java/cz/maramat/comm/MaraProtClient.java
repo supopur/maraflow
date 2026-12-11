@@ -43,6 +43,10 @@ public final class MaraProtClient implements Closeable {
     public static final int OP_UNIT_CONFIG_SET = 0x52;
     public static final int OP_MODBUS_MAP_GET = 0x53;
     public static final int OP_MODBUS_MAP_SET = 0x54;
+    public static final int OP_MQTT_CONFIG_GET = 0x55;
+    public static final int OP_MQTT_CONFIG_SET = 0x56;
+    public static final int OP_MQTT_MAP_GET = 0x57;
+    public static final int OP_MQTT_MAP_SET = 0x58;
     public static final int OP_FW_ENTER_ROM_DFU = 0xF3;
 
     public static final int CTRL_STOP = 0;
@@ -376,6 +380,143 @@ public final class MaraProtClient implements Closeable {
             req[off + 7] = 0;
         }
         transceive(OP_MODBUS_MAP_SET, req, 1500);
+    }
+
+    private static final int MQTT_CFG_GET_BYTES = 172;
+    private static final int MQTT_CFG_SET_BYTES = 204;
+    private static final int MQTT_ENTRY_BYTES = 32;
+    private static final int MQTT_PAGE_ENTRIES = 15;
+
+    /** Reads MQTT publisher settings and live status. The broker password is never returned. */
+    public synchronized void readMqttConfig(cz.maramat.model.UnitConfig cfg) throws IOException {
+        byte[] r = transceive(OP_MQTT_CONFIG_GET, new byte[0], 1500);
+        if (r.length < MQTT_CFG_GET_BYTES) throw new IOException("Invalid MQTT_CONFIG_GET response");
+        ByteBuffer bb = ByteBuffer.wrap(r).order(ByteOrder.LITTLE_ENDIAN);
+        cz.maramat.model.MqttConfig m = cfg.getMqtt();
+        m.setEnabled(r[0] != 0);
+        cz.maramat.model.MqttConfig.Trigger[] trig = cz.maramat.model.MqttConfig.Trigger.values();
+        int t = r[1] & 0xFF;
+        m.setTrigger(t < trig.length ? trig[t] : cz.maramat.model.MqttConfig.Trigger.BOTH);
+        m.setBrokerPort(bb.getShort(2) & 0xFFFF);
+        m.setIntervalMs((int) Math.min(Integer.MAX_VALUE, bb.getInt(4) & 0xFFFFFFFFL));
+        m.setKeepAliveSec(bb.getShort(8) & 0xFFFF);
+        m.setMinGapMs(bb.getShort(10) & 0xFFFF);
+        m.setPasswordStoredOnUnit((r[12] & 0x01) != 0);
+        m.setPassword(null);
+        m.setLastStatus(new cz.maramat.model.MqttConfig.Status(r[13] & 0xFF, r[14], bb.getInt(16) & 0xFFFFFFFFL));
+        m.setBrokerHost(readCString(r, 20, 48));
+        m.setClientId(readCString(r, 68, 24));
+        m.setUsername(readCString(r, 92, 32));
+        m.setBaseTopic(readCString(r, 124, 48));
+    }
+
+    public synchronized void writeMqttConfig(cz.maramat.model.UnitConfig cfg) throws IOException {
+        cz.maramat.model.MqttConfig m = cfg.getMqtt();
+        byte[] req = new byte[MQTT_CFG_SET_BYTES];
+        ByteBuffer bb = ByteBuffer.wrap(req).order(ByteOrder.LITTLE_ENDIAN);
+        req[0] = (byte) (m.isEnabled() ? 1 : 0);
+        req[1] = (byte) m.getTrigger().ordinal();
+        bb.putShort(2, (short) m.getBrokerPort());
+        bb.putInt(4, m.getIntervalMs());
+        bb.putShort(8, (short) m.getKeepAliveSec());
+        bb.putShort(10, (short) m.getMinGapMs());
+        req[12] = (byte) (m.getPassword() == null ? 0x02 : 0x00);   // 0x02 = keep stored password
+        writeCString(m.getBrokerHost(), req, 20, 48);
+        writeCString(m.getClientId(), req, 68, 24);
+        writeCString(m.getUsername(), req, 92, 32);
+        writeCString(m.getBaseTopic(), req, 124, 48);
+        if (m.getPassword() != null) {
+            writeCString(m.getPassword(), req, 172, 32);
+        }
+        transceive(OP_MQTT_CONFIG_SET, req, 1500);
+        java.util.Arrays.fill(req, (byte) 0);
+    }
+
+    public synchronized void readMqttMap(cz.maramat.model.UnitConfig cfg) throws IOException {
+        java.util.List<cz.maramat.model.MqttConfig.PublishEntry> out = new java.util.ArrayList<>();
+        int total = -1;
+        while (total < 0 || out.size() < total) {
+            byte[] r = transceive(OP_MQTT_MAP_GET, new byte[]{(byte) out.size()}, 1500);
+            if (r.length < 3) throw new IOException("Invalid MQTT_MAP_GET response");
+            total = Math.min(cz.maramat.model.MqttConfig.MAX_ENTRIES, r[0] & 0xFF);
+            int n = r[2] & 0xFF;
+            if ((r[1] & 0xFF) != out.size() || r.length < 3 + n * MQTT_ENTRY_BYTES) {
+                throw new IOException("Truncated MQTT_MAP_GET response");
+            }
+            if (n == 0 && out.size() < total) throw new IOException("Empty MQTT_MAP_GET page");
+            ByteBuffer bb = ByteBuffer.wrap(r).order(ByteOrder.LITTLE_ENDIAN);
+            for (int i = 0; i < n && out.size() < total; i++) {
+                int off = 3 + i * MQTT_ENTRY_BYTES;
+                int kind = r[off] & 0xFF;
+                int idx = bb.getShort(off + 2) & 0xFFFF;
+                out.add(new cz.maramat.model.MqttConfig.PublishEntry(
+                        targetRefFromKind(kind, idx),
+                        readCString(r, off + 9, 23),
+                        (r[off + 1] & 0x01) != 0,
+                        bb.getFloat(off + 4),
+                        r[off + 8] & 0xFF));
+            }
+        }
+        cfg.getMqtt().getPublishMap().clear();
+        cfg.getMqtt().getPublishMap().addAll(out);
+    }
+
+    /** Sends the publish map in pages; block-pin targets are resolved to VM slots of the current compile. */
+    public synchronized void writeMqttMap(cz.maramat.model.UnitConfig cfg, cz.maramat.model.Project project) throws IOException {
+        java.util.List<cz.maramat.model.MqttConfig.PublishEntry> list = cfg.getMqtt().getPublishMap();
+        int total = Math.min(cz.maramat.model.MqttConfig.MAX_ENTRIES, list.size());
+        java.util.Map<String, Integer> regSlots = null;
+        int offset = 0;
+        do {
+            int n = Math.min(MQTT_PAGE_ENTRIES, total - offset);
+            byte[] req = new byte[3 + n * MQTT_ENTRY_BYTES];
+            ByteBuffer bb = ByteBuffer.wrap(req).order(ByteOrder.LITTLE_ENDIAN);
+            req[0] = (byte) total;
+            req[1] = (byte) offset;
+            req[2] = (byte) n;
+            for (int i = 0; i < n; i++) {
+                var e = list.get(offset + i);
+                int[] resolved = resolveModbusTarget(e.getTargetRef(), project, regSlots);
+                if (resolved[2] == 1 && regSlots == null && project != null) {
+                    regSlots = cz.maramat.compiler.MflwEmitter.emit(project).operandToSlot();
+                    resolved = resolveModbusTarget(e.getTargetRef(), project, regSlots);
+                }
+                int off = 3 + i * MQTT_ENTRY_BYTES;
+                req[off] = (byte) resolved[0];
+                req[off + 1] = (byte) (e.isRetain() ? 1 : 0);
+                bb.putShort(off + 2, (short) resolved[1]);
+                bb.putFloat(off + 4, (float) e.getDeadband());
+                req[off + 8] = (byte) e.getDecimals();
+                writeCString(e.getTopicName(), req, off + 9, 23);
+            }
+            transceive(OP_MQTT_MAP_SET, req, 2500);
+            offset += n;
+        } while (offset < total);
+    }
+
+    private static String targetRefFromKind(int kind, int idx) {
+        return switch (kind) {
+            case 0 -> "DI" + idx;
+            case 1 -> "DO" + idx;
+            case 2 -> "AI" + idx;
+            case 3 -> "AO" + idx;
+            case 4 -> "BOOL:" + idx;
+            case 5 -> "INT:" + idx;
+            case 6 -> "FLOAT:" + idx;
+            default -> "DI0";
+        };
+    }
+
+    private static String readCString(byte[] buf, int off, int fieldBytes) {
+        int len = 0;
+        while (len < fieldBytes && off + len < buf.length && buf[off + len] != 0) len++;
+        return new String(buf, off, len, StandardCharsets.UTF_8);
+    }
+
+    private static void writeCString(String s, byte[] buf, int off, int fieldBytes) {
+        String t = cz.maramat.model.MqttConfig.truncateUtf8(s == null ? "" : s, fieldBytes - 1);
+        byte[] b = t.getBytes(StandardCharsets.UTF_8);
+        System.arraycopy(b, 0, buf, off, b.length);
     }
 
     private static int[] resolveModbusTarget(String ref, cz.maramat.model.Project project, java.util.Map<String, Integer> regSlots) {

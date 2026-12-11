@@ -146,6 +146,7 @@ public class UnitConfig {
     private boolean ntpEnabled = false;
     private String ntpServer = "pool.ntp.org";
     private final List<ModbusSlaveEntry> modbusSlaveMap = new ArrayList<>();
+    private final MqttConfig mqtt = new MqttConfig();
 
     public String getUnitName() { return unitName; }
     public void setUnitName(String unitName) {
@@ -248,5 +249,9 @@ public class UnitConfig {
 
     public List<ModbusSlaveEntry> getModbusSlaveMap() {
         return modbusSlaveMap;
+    }
+
+    public MqttConfig getMqtt() {
+        return mqtt;
     }
 }

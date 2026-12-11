@@ -3,6 +3,7 @@ package cz.maramat.ui.dialogs;
 import cz.maramat.comm.MaraProtClient;
 import cz.maramat.model.EStopConfig;
 import cz.maramat.model.IecLanguage;
+import cz.maramat.model.MqttConfig;
 import cz.maramat.model.Page;
 import cz.maramat.model.Project;
 import cz.maramat.model.UnitConfig;
@@ -77,6 +78,22 @@ public class PlcConfigDialog extends JDialog {
     private final List<UnitConfig.ModbusSlaveEntry> workingModbusMap = new ArrayList<>();
     private ModbusMapTableModel modbusMapTableModel;
 
+    // MQTT publisher fields
+    private JCheckBox mqttEnabledCheck;
+    private JTextField mqttHostField;
+    private JTextField mqttPortField;
+    private JTextField mqttClientIdField;
+    private JTextField mqttUserField;
+    private JPasswordField mqttPassField;
+    private JCheckBox mqttClearPassCheck;
+    private JTextField mqttBaseTopicField;
+    private JComboBox<MqttConfig.Trigger> mqttTriggerCombo;
+    private JTextField mqttIntervalField;
+    private JTextField mqttMinGapField;
+    private JTextField mqttKeepAliveField;
+    private final List<MqttConfig.PublishEntry> workingMqttMap = new ArrayList<>();
+    private MqttMapTableModel mqttMapTableModel;
+
     private static final String[] TARGET_PLATFORMS = {"Duino - S"};
 
     private static final String[] DI_CHANNELS = cz.maramat.model.TargetPinMap.diChannels();
@@ -107,6 +124,9 @@ public class PlcConfigDialog extends JDialog {
         for (UnitConfig.ModbusSlaveEntry e : project.getUnitConfig().getModbusSlaveMap()) {
             workingModbusMap.add(e.copy());
         }
+        for (MqttConfig.PublishEntry e : project.getUnitConfig().getMqtt().getPublishMap()) {
+            workingMqttMap.add(e.copy());
+        }
         buildUi();
         pack();
         setMinimumSize(new Dimension(AppFonts.scaled(640), AppFonts.scaled(480)));
@@ -121,6 +141,7 @@ public class PlcConfigDialog extends JDialog {
         tabs.setFont(AppFonts.uiBold());
         tabs.addTab("Unit Config", buildUnitConfigTab());
         tabs.addTab("Modbus Slave Map", buildModbusMapTab());
+        tabs.addTab("MQTT Publisher", buildMqttTab());
         if (onOpenPageCallback != null) {
             tabs.addTab("E-Stop", buildEStopTab());
         }
@@ -159,7 +180,12 @@ public class PlcConfigDialog extends JDialog {
             @Override
             public void actionPerformed(java.awt.event.ActionEvent e) {
                 int idx = tabs.getSelectedIndex();
-                String pageId = (idx == 1) ? "getting-started/rs485-and-modbus#modbus-slave-map" : "getting-started/unit-config";
+                String title = idx >= 0 ? tabs.getTitleAt(idx) : "";
+                String pageId = switch (title) {
+                    case "Modbus Slave Map" -> "getting-started/rs485-and-modbus#modbus-slave-map";
+                    case "MQTT Publisher" -> "getting-started/mqtt";
+                    default -> "getting-started/unit-config";
+                };
                 cz.maramat.ui.help.HelpWindow.open(null, pageId);
             }
         });
@@ -475,6 +501,29 @@ public class PlcConfigDialog extends JDialog {
         for (UnitConfig.ModbusSlaveEntry e : workingModbusMap) {
             ucfg.getModbusSlaveMap().add(e.copy());
         }
+
+        MqttConfig mq = ucfg.getMqtt();
+        mq.setEnabled(mqttEnabledCheck.isSelected());
+        mq.setBrokerHost(mqttHostField.getText());
+        mq.setBrokerPort(parseIntOrDefault(mqttPortField.getText(), mq.getBrokerPort()));
+        mq.setClientId(mqttClientIdField.getText());
+        mq.setUsername(mqttUserField.getText());
+        String typedPw = new String(mqttPassField.getPassword());
+        if (!typedPw.isEmpty()) {
+            mq.setPassword(typedPw);
+        } else if (mqttClearPassCheck.isSelected()
+                || (mq.getPassword() != null && !mq.getPassword().isEmpty())) {
+            mq.setPassword("");   // cleared explicitly, or the user erased a password typed earlier
+        }                         // otherwise null: keep whatever the unit has stored
+        mq.setBaseTopic(mqttBaseTopicField.getText());
+        mq.setTrigger((MqttConfig.Trigger) mqttTriggerCombo.getSelectedItem());
+        mq.setIntervalMs(parseIntOrDefault(mqttIntervalField.getText(), mq.getIntervalMs()));
+        mq.setMinGapMs(parseIntOrDefault(mqttMinGapField.getText(), mq.getMinGapMs()));
+        mq.setKeepAliveSec(parseIntOrDefault(mqttKeepAliveField.getText(), mq.getKeepAliveSec()));
+        mq.getPublishMap().clear();
+        for (MqttConfig.PublishEntry e : workingMqttMap) {
+            mq.getPublishMap().add(e.copy());
+        }
         project.setDirty(true);
     }
 
@@ -484,6 +533,7 @@ public class PlcConfigDialog extends JDialog {
             try {
                 connectedClient.writeUnitConfig(project.getUnitConfig());
                 connectedClient.writeModbusMap(project.getUnitConfig(), project);
+                writeMqttToUnit();
             } catch (Exception ex) {
                 JOptionPane.showMessageDialog(
                         this,
@@ -497,6 +547,27 @@ public class PlcConfigDialog extends JDialog {
             }
         }
         dispose();
+    }
+
+    /** Writes MQTT settings + map, unless the unit's firmware has no MQTT support and nothing is configured. */
+    private void writeMqttToUnit() throws java.io.IOException {
+        MqttConfig mq = project.getUnitConfig().getMqtt();
+        boolean unitSupportsMqtt = mq.getLastStatus() != null;
+        if (!unitSupportsMqtt) {
+            if (mq.isEnabled() || !mq.getPublishMap().isEmpty()) {
+                JOptionPane.showMessageDialog(this,
+                        "This unit's firmware does not support MQTT, so the MQTT settings were saved\n"
+                                + "in the project only. Update the firmware to use the MQTT publisher.",
+                        "MQTT Not Supported", JOptionPane.WARNING_MESSAGE);
+            }
+            return;
+        }
+        connectedClient.writeMqttConfig(project.getUnitConfig());
+        connectedClient.writeMqttMap(project.getUnitConfig(), project);
+        if (mq.getPassword() != null) {
+            mq.setPasswordStoredOnUnit(!mq.getPassword().isEmpty());
+            mq.setPassword(null);   // don't keep the secret around once the unit has it
+        }
     }
 
     private void closeClientQuietly() {
@@ -609,35 +680,7 @@ public class PlcConfigDialog extends JDialog {
         JComboBox<UnitConfig.ModbusTable> tblCombo = new JComboBox<>(UnitConfig.ModbusTable.values());
         table.getColumnModel().getColumn(0).setCellEditor(new DefaultCellEditor(tblCombo));
 
-        java.util.LinkedHashSet<String> targets = new java.util.LinkedHashSet<>();
-        for (int i = 0; i <= 27; i++) targets.add("DI" + i);
-        for (int i = 0; i <= 27; i++) targets.add("DO" + i);
-        for (int i = 0; i <= 3; i++) targets.add("AI" + i);
-        for (int i = 0; i <= 1; i++) targets.add("AO" + i);
-        for (int i = 0; i < 32; i++) targets.add("M" + i);
-        for (int i = 0; i < 16; i++) targets.add("REG_" + i);
-        for (Page p : project.getPages()) {
-            for (var b : p.getAllBlockInstances()) {
-                if (b.getDefinitionId().startsWith("Visual.Vars.") && !b.getOutputs().isEmpty()) {
-                    targets.add(b.getName() + "." + b.getOutputs().getFirst().getShortName());
-                } else {
-                    for (var out : b.getOutputs()) {
-                        targets.add(b.getName() + "." + out.getShortName());
-                    }
-                    for (int ii = 0; ii < b.getInputs().size(); ii++) {
-                        Project.PinDriverInfo drv = project.getInputPinDriver(p, b, ii);
-                        if (!drv.isDriven() || drv.kind() == Project.PinDriverKind.MODBUS) {
-                            targets.add(b.getName() + "." + b.getInputs().get(ii).getShortName());
-                        }
-                    }
-                }
-                if (b.getDefinitionId().equals("Main.Execution.ReadReg") || b.getDefinitionId().equals("Main.Execution.WriteReg")) {
-                    String rn = b.getCustomProperties().get("RegisterName");
-                    if (rn != null && !rn.isBlank()) targets.add(rn.trim().toUpperCase());
-                }
-            }
-        }
-        JComboBox<String> targetCombo = new JComboBox<>(targets.toArray(new String[0]));
+        JComboBox<String> targetCombo = new JComboBox<>(buildTargetChoices());
         targetCombo.setEditable(true);
         table.getColumnModel().getColumn(2).setCellEditor(new DefaultCellEditor(targetCombo));
 
@@ -671,6 +714,39 @@ public class PlcConfigDialog extends JDialog {
         btns.add(removeBtn);
         tab.add(btns, BorderLayout.SOUTH);
         return tab;
+    }
+
+    /** PLC I/O, markers, registers and every block pin of the project, for target pickers. */
+    private String[] buildTargetChoices() {
+        java.util.LinkedHashSet<String> targets = new java.util.LinkedHashSet<>();
+        for (int i = 0; i <= 27; i++) targets.add("DI" + i);
+        for (int i = 0; i <= 27; i++) targets.add("DO" + i);
+        for (int i = 0; i <= 3; i++) targets.add("AI" + i);
+        for (int i = 0; i <= 1; i++) targets.add("AO" + i);
+        for (int i = 0; i < 32; i++) targets.add("M" + i);
+        for (int i = 0; i < 16; i++) targets.add("REG_" + i);
+        for (Page p : project.getPages()) {
+            for (var b : p.getAllBlockInstances()) {
+                if (b.getDefinitionId().startsWith("Visual.Vars.") && !b.getOutputs().isEmpty()) {
+                    targets.add(b.getName() + "." + b.getOutputs().getFirst().getShortName());
+                } else {
+                    for (var out : b.getOutputs()) {
+                        targets.add(b.getName() + "." + out.getShortName());
+                    }
+                    for (int ii = 0; ii < b.getInputs().size(); ii++) {
+                        Project.PinDriverInfo drv = project.getInputPinDriver(p, b, ii);
+                        if (!drv.isDriven() || drv.kind() == Project.PinDriverKind.MODBUS) {
+                            targets.add(b.getName() + "." + b.getInputs().get(ii).getShortName());
+                        }
+                    }
+                }
+                if (b.getDefinitionId().equals("Main.Execution.ReadReg") || b.getDefinitionId().equals("Main.Execution.WriteReg")) {
+                    String rn = b.getCustomProperties().get("RegisterName");
+                    if (rn != null && !rn.isBlank()) targets.add(rn.trim().toUpperCase());
+                }
+            }
+        }
+        return targets.toArray(new String[0]);
     }
 
     private final class ModbusMapTableModel extends AbstractTableModel {
@@ -724,6 +800,248 @@ public class PlcConfigDialog extends JDialog {
                 }
                 case 2 -> e.setTargetRef(String.valueOf(aValue));
                 case 3 -> e.setReadOnly(Boolean.TRUE.equals(aValue));
+            }
+            fireTableRowsUpdated(rowIndex, rowIndex);
+        }
+    }
+
+    private JPanel buildMqttTab() {
+        MqttConfig mq = project.getUnitConfig().getMqtt();
+        JPanel tab = new JPanel(new BorderLayout(8, 8));
+        tab.setBorder(new EmptyBorder(6, 6, 6, 6));
+
+        JPanel form = new JPanel(new GridBagLayout());
+        form.setBorder(BorderFactory.createTitledBorder("Broker Connection (MQTT 3.1.1, plain TCP, Ethernet mode)"));
+        GridBagConstraints g = createGbc();
+
+        mqttEnabledCheck = new JCheckBox("Enable MQTT Publisher", mq.isEnabled());
+        mqttEnabledCheck.setFont(AppFonts.uiBold());
+        mqttHostField = createByteLimitedField(mq.getBrokerHost(), 18, MqttConfig.MAX_HOST_BYTES);
+        mqttHostField.setToolTipText("Host name or IPv4 address of the MQTT broker");
+        mqttPortField = createDigitsOnlyField(String.valueOf(mq.getBrokerPort()), 6);
+        mqttClientIdField = createByteLimitedField(mq.getClientId(), 14, MqttConfig.MAX_CLIENT_ID_BYTES);
+        mqttClientIdField.setToolTipText("Leave empty to use <unit name>-<last 3 MAC bytes>");
+        mqttUserField = createByteLimitedField(mq.getUsername(), 14, MqttConfig.MAX_USER_BYTES);
+        mqttUserField.setToolTipText("Leave empty for brokers without authentication");
+        mqttPassField = new JPasswordField(mq.getPassword() == null ? "" : mq.getPassword(), 14);
+        mqttClearPassCheck = new JCheckBox("Clear stored password");
+        mqttClearPassCheck.setVisible(mq.isPasswordStoredOnUnit());
+        mqttBaseTopicField = createByteLimitedField(mq.getBaseTopic(), 14, MqttConfig.MAX_BASE_TOPIC_BYTES);
+        mqttTriggerCombo = new JComboBox<>(MqttConfig.Trigger.values());
+        mqttTriggerCombo.setSelectedItem(mq.getTrigger());
+        mqttIntervalField = createDigitsOnlyField(String.valueOf(mq.getIntervalMs()), 8);
+        mqttMinGapField = createDigitsOnlyField(String.valueOf(mq.getMinGapMs()), 6);
+        mqttMinGapField.setToolTipText("Minimum time between two on-change messages of the same row");
+        mqttKeepAliveField = createDigitsOnlyField(String.valueOf(mq.getKeepAliveSec()), 6);
+
+        JPanel passRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        passRow.add(mqttPassField);
+        if (mq.isPasswordStoredOnUnit()) {
+            passRow.add(new JLabel("(stored on unit, leave blank to keep)"));
+            passRow.add(mqttClearPassCheck);
+        }
+
+        g.gridx = 0;
+        g.gridy = 0;
+        g.gridwidth = 4;
+        form.add(mqttEnabledCheck, g);
+        g.gridwidth = 1;
+        addRow2(form, g, 1, "Broker Host:", mqttHostField, "Port:", mqttPortField);
+        addRow2(form, g, 2, "Username:", mqttUserField, "Client ID:", mqttClientIdField);
+        g.gridx = 0;
+        g.gridy = 3;
+        g.weightx = 0;
+        form.add(new JLabel("Password:"), g);
+        g.gridx = 1;
+        g.gridwidth = 3;
+        g.weightx = 1;
+        form.add(passRow, g);
+        g.gridwidth = 1;
+        addRow2(form, g, 4, "Base Topic:", mqttBaseTopicField, "Keep-Alive (s):", mqttKeepAliveField);
+        addRow2(form, g, 5, "Publish Trigger:", mqttTriggerCombo, "Interval (ms):", mqttIntervalField);
+        addRow2(form, g, 6, "", new JLabel(), "Min. Gap (ms):", mqttMinGapField);
+
+        JLabel statusLbl = new JLabel(mq.getLastStatus() != null
+                ? "Unit status: " + mq.getLastStatus().describe()
+                : (connectedClient != null ? "Unit status: firmware without MQTT support" : "Unit status: not connected"));
+        JPanel statusRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        statusRow.add(statusLbl);
+        if (connectedClient != null && mq.getLastStatus() != null) {
+            JButton refreshBtn = new JButton("Refresh");
+            refreshBtn.addActionListener(e -> {
+                try {
+                    UnitConfig scratch = new UnitConfig();
+                    connectedClient.readMqttConfig(scratch);
+                    statusLbl.setText("Unit status: " + scratch.getMqtt().getLastStatus().describe());
+                } catch (Exception ex) {
+                    statusLbl.setText("Unit status: " + ex.getMessage());
+                }
+            });
+            statusRow.add(refreshBtn);
+        }
+        g.gridx = 0;
+        g.gridy = 7;
+        g.gridwidth = 4;
+        form.add(statusRow, g);
+
+        Runnable syncEnabled = () -> {
+            boolean onChange = mqttTriggerCombo.getSelectedItem() != MqttConfig.Trigger.INTERVAL;
+            boolean interval = mqttTriggerCombo.getSelectedItem() != MqttConfig.Trigger.ON_CHANGE;
+            mqttIntervalField.setEnabled(interval);
+            mqttMinGapField.setEnabled(onChange);
+        };
+        mqttTriggerCombo.addActionListener(e -> syncEnabled.run());
+        syncEnabled.run();
+        tab.add(form, BorderLayout.NORTH);
+
+        JPanel mapPanel = new JPanel(new BorderLayout(4, 4));
+        mapPanel.setBorder(BorderFactory.createTitledBorder(
+                "Publish Map (up to " + MqttConfig.MAX_ENTRIES + " values, topic = <base>/<unit name>/<topic name>)"));
+        mqttMapTableModel = new MqttMapTableModel();
+        JTable table = new JTable(mqttMapTableModel);
+        table.setRowHeight(AppFonts.scaled(22));
+        table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        JComboBox<String> targetCombo = new JComboBox<>(buildTargetChoices());
+        targetCombo.setEditable(true);
+        table.getColumnModel().getColumn(0).setCellEditor(new DefaultCellEditor(targetCombo));
+        JComboBox<Integer> decCombo = new JComboBox<>(new Integer[]{0, 1, 2, 3, 4, 5, 6});
+        table.getColumnModel().getColumn(4).setCellEditor(new DefaultCellEditor(decCombo));
+        int[] widths = {170, 130, 55, 75, 65, 230};
+        for (int i = 0; i < widths.length; i++) {
+            table.getColumnModel().getColumn(i).setPreferredWidth(AppFonts.scaled(widths[i]));
+        }
+        // Topic previews follow edits of the unit name and base topic.
+        javax.swing.event.DocumentListener previewRefresh = new javax.swing.event.DocumentListener() {
+            private void refresh() { mqttMapTableModel.fireTableDataChanged(); }
+            @Override public void insertUpdate(javax.swing.event.DocumentEvent e) { refresh(); }
+            @Override public void removeUpdate(javax.swing.event.DocumentEvent e) { refresh(); }
+            @Override public void changedUpdate(javax.swing.event.DocumentEvent e) { refresh(); }
+        };
+        mqttBaseTopicField.getDocument().addDocumentListener(previewRefresh);
+        unitNameField.getDocument().addDocumentListener(previewRefresh);
+        mapPanel.add(new JScrollPane(table), BorderLayout.CENTER);
+
+        JPanel btns = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 2));
+        JButton addBtn = new JButton("+ Add Value");
+        addBtn.addActionListener(e -> {
+            if (workingMqttMap.size() >= MqttConfig.MAX_ENTRIES) {
+                JOptionPane.showMessageDialog(this, "Maximum " + MqttConfig.MAX_ENTRIES + " MQTT values supported.",
+                        "Limit Reached", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+            workingMqttMap.add(new MqttConfig.PublishEntry("DI2", "", false, 0.0, 2));
+            mqttMapTableModel.fireTableDataChanged();
+        });
+        JButton removeBtn = new JButton("- Remove Selected");
+        removeBtn.addActionListener(e -> {
+            int row = table.getSelectedRow();
+            if (row >= 0 && row < workingMqttMap.size()) {
+                workingMqttMap.remove(row);
+                mqttMapTableModel.fireTableDataChanged();
+            }
+        });
+        btns.add(addBtn);
+        btns.add(removeBtn);
+        btns.add(new JLabel("  Values are plain text: booleans 0/1, numbers in decimal. Deadband applies to on-change publishing."));
+        mapPanel.add(btns, BorderLayout.SOUTH);
+        tab.add(mapPanel, BorderLayout.CENTER);
+        return tab;
+    }
+
+    private static void addRow2(JPanel panel, GridBagConstraints gbc, int row,
+                                String label1, java.awt.Component comp1, String label2, java.awt.Component comp2) {
+        addRow(panel, gbc, row, label1, comp1);
+        gbc.gridx = 2;
+        gbc.weightx = 0.0;
+        panel.add(new JLabel(label2), gbc);
+        gbc.gridx = 3;
+        gbc.weightx = 1.0;
+        panel.add(comp2, gbc);
+    }
+
+    /** Text field that refuses input beyond a UTF-8 byte budget (the firmware's fixed field size). */
+    private static JTextField createByteLimitedField(String initial, int cols, int maxBytes) {
+        JTextField tf = new JTextField(initial, cols);
+        ((AbstractDocument) tf.getDocument()).setDocumentFilter(new DocumentFilter() {
+            private boolean fits(FilterBypass fb, int offset, int removeLen, String text) throws BadLocationException {
+                String cur = fb.getDocument().getText(0, fb.getDocument().getLength());
+                String next = cur.substring(0, offset) + (text == null ? "" : text) + cur.substring(offset + removeLen);
+                return next.getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= maxBytes;
+            }
+
+            @Override
+            public void insertString(FilterBypass fb, int offset, String string, AttributeSet attr) throws BadLocationException {
+                if (fits(fb, offset, 0, string)) super.insertString(fb, offset, string, attr);
+            }
+
+            @Override
+            public void replace(FilterBypass fb, int offset, int length, String text, AttributeSet attrs) throws BadLocationException {
+                if (fits(fb, offset, length, text)) super.replace(fb, offset, length, text, attrs);
+            }
+        });
+        return tf;
+    }
+
+    private final class MqttMapTableModel extends AbstractTableModel {
+        private final String[] cols = {"PLC Target", "Topic Name", "Retain", "Deadband", "Decimals", "Full Topic"};
+
+        @Override
+        public int getRowCount() { return workingMqttMap.size(); }
+
+        @Override
+        public int getColumnCount() { return cols.length; }
+
+        @Override
+        public String getColumnName(int column) { return cols[column]; }
+
+        @Override
+        public Class<?> getColumnClass(int columnIndex) {
+            return switch (columnIndex) {
+                case 2 -> Boolean.class;
+                case 4 -> Integer.class;
+                default -> String.class;
+            };
+        }
+
+        @Override
+        public boolean isCellEditable(int rowIndex, int columnIndex) { return columnIndex != 5; }
+
+        @Override
+        public Object getValueAt(int rowIndex, int columnIndex) {
+            MqttConfig.PublishEntry e = workingMqttMap.get(rowIndex);
+            return switch (columnIndex) {
+                case 0 -> e.getTargetRef();
+                case 1 -> e.getTopicName();
+                case 2 -> e.isRetain();
+                case 3 -> e.getDeadband() == 0.0 ? "any change" : String.valueOf(e.getDeadband());
+                case 4 -> e.getDecimals();
+                case 5 -> previewTopic(e);
+                default -> "";
+            };
+        }
+
+        private String previewTopic(MqttConfig.PublishEntry e) {
+            MqttConfig preview = new MqttConfig();
+            preview.setBaseTopic(mqttBaseTopicField.getText());
+            return preview.topicFor(unitNameField.getText(), e);
+        }
+
+        @Override
+        public void setValueAt(Object aValue, int rowIndex, int columnIndex) {
+            MqttConfig.PublishEntry e = workingMqttMap.get(rowIndex);
+            switch (columnIndex) {
+                case 0 -> e.setTargetRef(String.valueOf(aValue));
+                case 1 -> e.setTopicName(String.valueOf(aValue));
+                case 2 -> e.setRetain(Boolean.TRUE.equals(aValue));
+                case 3 -> {
+                    String t = String.valueOf(aValue).trim().replace(',', '.');
+                    try {
+                        e.setDeadband(t.isEmpty() || t.startsWith("any") ? 0.0 : Double.parseDouble(t));
+                    } catch (NumberFormatException ignored) {}
+                }
+                case 4 -> {
+                    if (aValue instanceof Integer d) e.setDecimals(d);
+                }
             }
             fireTableRowsUpdated(rowIndex, rowIndex);
         }

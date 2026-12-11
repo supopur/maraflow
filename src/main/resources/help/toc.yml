@@ -13,6 +13,7 @@
     - getting-started/upload
     - getting-started/unit-config
     - getting-started/rs485-and-modbus
+    - getting-started/mqtt
     - getting-started/glossary
 
 - section: concepts

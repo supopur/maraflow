@@ -6,6 +6,7 @@ import cz.maramat.model.DataType;
 import cz.maramat.model.IecLanguage;
 import cz.maramat.model.LadderElement;
 import cz.maramat.model.LadderRung;
+import cz.maramat.model.MqttConfig;
 import cz.maramat.model.Page;
 import cz.maramat.model.Project;
 import cz.maramat.model.StVariable;
@@ -94,5 +95,45 @@ class MflProjectSerializerTest {
         Files.writeString(mfl.toPath(), xml, StandardCharsets.UTF_8);
 
         assertThrows(IOException.class, () -> MflProjectSerializer.loadProject(mfl));
+    }
+
+    @Test
+    void mqttSettingsRoundTripWithoutPassword(@TempDir Path tmpDir) throws IOException {
+        Project project = new Project();
+        MqttConfig mq = project.getUnitConfig().getMqtt();
+        mq.setEnabled(true);
+        mq.setBrokerHost("10.0.0.5");
+        mq.setBrokerPort(1884);
+        mq.setUsername("plc");
+        mq.setPassword("secret");
+        mq.setBaseTopic("site/a");
+        mq.setTrigger(MqttConfig.Trigger.INTERVAL);
+        mq.setIntervalMs(1000);
+        mq.getPublishMap().add(new MqttConfig.PublishEntry("FLOAT:3", "temp", true, 0.25, 1));
+        mq.getPublishMap().add(new MqttConfig.PublishEntry("Tmr1.Q", "", false, 0, 2));
+
+        File mfl = tmpDir.resolve("mqtt.mfl").toFile();
+        MflProjectSerializer.saveProject(project, mfl);
+        assertFalse(Files.readString(mfl.toPath(), StandardCharsets.UTF_8).contains("secret"),
+                "MQTT password must not be written to the project file");
+
+        MqttConfig loaded = MflProjectSerializer.loadProject(mfl).getUnitConfig().getMqtt();
+        assertTrue(loaded.isEnabled());
+        assertEquals("10.0.0.5", loaded.getBrokerHost());
+        assertEquals(1884, loaded.getBrokerPort());
+        assertEquals("plc", loaded.getUsername());
+        assertNull(loaded.getPassword());
+        assertEquals("site/a", loaded.getBaseTopic());
+        assertEquals(MqttConfig.Trigger.INTERVAL, loaded.getTrigger());
+        assertEquals(1000, loaded.getIntervalMs());
+        assertEquals(2, loaded.getPublishMap().size());
+        MqttConfig.PublishEntry e0 = loaded.getPublishMap().get(0);
+        assertEquals("FLOAT:3", e0.getTargetRef());
+        assertEquals("temp", e0.getTopicName());
+        assertTrue(e0.isRetain());
+        assertEquals(0.25, e0.getDeadband(), 1e-9);
+        assertEquals(1, e0.getDecimals());
+        assertEquals("Tmr1.Q", loaded.getPublishMap().get(1).getTargetRef());
+        assertEquals("site/a/PLC-1/temp", loaded.topicFor("PLC-1", e0));
     }
 }

@@ -182,6 +182,7 @@ public class CommunicationDialog extends JDialog {
                 checkAndPromptRtcDrift(client, this);
                 client.readUnitConfig(project.getUnitConfig());
                 try { client.readModbusMap(project.getUnitConfig()); } catch (Exception ignored) {}
+                readMqttQuietly(client);
                 this.connectedClient = client;
             } else {
                 client.getInfo();
@@ -407,6 +408,7 @@ public class CommunicationDialog extends JDialog {
                 checkAndPromptRtcDrift(client, this);
                 client.readUnitConfig(project.getUnitConfig());
                 try { client.readModbusMap(project.getUnitConfig()); } catch (Exception ignored) {}
+                readMqttQuietly(client);
                 this.connectedClient = client;
             } else {
                 client.getInfo();
@@ -424,6 +426,18 @@ public class CommunicationDialog extends JDialog {
                     "Communication Error",
                     JOptionPane.ERROR_MESSAGE
             );
+        }
+    }
+
+    /** Reads MQTT settings + map; older firmware answers ERR_OPCODE and leaves lastStatus null. */
+    private void readMqttQuietly(MaraProtClient client) {
+        var mqtt = project.getUnitConfig().getMqtt();
+        mqtt.setLastStatus(null);
+        try {
+            client.readMqttConfig(project.getUnitConfig());
+            client.readMqttMap(project.getUnitConfig());
+        } catch (Exception ignored) {
+            // unit without MQTT support: keep the project's settings
         }
     }
 
@@ -551,6 +565,10 @@ public class CommunicationDialog extends JDialog {
                 }
                 if (!project.getUnitConfig().getModbusSlaveMap().isEmpty()) {
                     try { client.writeModbusMap(project.getUnitConfig(), project); } catch (Exception ignored) {}
+                }
+                if (!project.getUnitConfig().getMqtt().getPublishMap().isEmpty()) {
+                    // Block-pin targets map to VM slots that move with each compile.
+                    try { client.writeMqttMap(project.getUnitConfig(), project); } catch (Exception ignored) {}
                 }
                 if (mode == Mode.UPLOAD) {
                     client.close();

@@ -16,6 +16,7 @@ import cz.maramat.model.Page;
 import cz.maramat.model.PinInstance;
 import cz.maramat.model.Project;
 import cz.maramat.model.StVariable;
+import cz.maramat.model.MqttConfig;
 import cz.maramat.model.UnitConfig;
 import cz.maramat.model.Wire;
 
@@ -71,6 +72,29 @@ public final class MflProjectSerializer {
             props.setProperty(mp + "addr", Integer.toString(e.getModbusAddr()));
             props.setProperty(mp + "target", e.getTargetRef());
             props.setProperty(mp + "readOnly", Boolean.toString(e.isReadOnly()));
+        }
+
+        // MQTT publisher (the broker password is deliberately not stored in the project file)
+        MqttConfig mq = ucfg.getMqtt();
+        props.setProperty("project.unit.mqtt.enabled", Boolean.toString(mq.isEnabled()));
+        props.setProperty("project.unit.mqtt.host", mq.getBrokerHost());
+        props.setProperty("project.unit.mqtt.port", Integer.toString(mq.getBrokerPort()));
+        props.setProperty("project.unit.mqtt.clientId", mq.getClientId());
+        props.setProperty("project.unit.mqtt.username", mq.getUsername());
+        props.setProperty("project.unit.mqtt.baseTopic", mq.getBaseTopic());
+        props.setProperty("project.unit.mqtt.trigger", mq.getTrigger().name());
+        props.setProperty("project.unit.mqtt.intervalMs", Integer.toString(mq.getIntervalMs()));
+        props.setProperty("project.unit.mqtt.minGapMs", Integer.toString(mq.getMinGapMs()));
+        props.setProperty("project.unit.mqtt.keepAliveSec", Integer.toString(mq.getKeepAliveSec()));
+        props.setProperty("project.unit.mqtt.map.count", Integer.toString(mq.getPublishMap().size()));
+        for (int qi = 0; qi < mq.getPublishMap().size(); qi++) {
+            MqttConfig.PublishEntry e = mq.getPublishMap().get(qi);
+            String qp = "project.unit.mqtt.map." + qi + ".";
+            props.setProperty(qp + "target", e.getTargetRef());
+            props.setProperty(qp + "topic", e.getTopicName());
+            props.setProperty(qp + "retain", Boolean.toString(e.isRetain()));
+            props.setProperty(qp + "deadband", Double.toString(e.getDeadband()));
+            props.setProperty(qp + "decimals", Integer.toString(e.getDecimals()));
         }
 
         EStopConfig ecfg = project.getEStopConfig();
@@ -372,6 +396,35 @@ public final class MflProjectSerializer {
                 }
             } catch (NumberFormatException ignored) {}
         }
+
+        MqttConfig mq = ucfg.getMqtt();
+        mq.setEnabled(Boolean.parseBoolean(props.getProperty("project.unit.mqtt.enabled", "false")));
+        mq.setBrokerHost(props.getProperty("project.unit.mqtt.host", ""));
+        mq.setClientId(props.getProperty("project.unit.mqtt.clientId", ""));
+        mq.setUsername(props.getProperty("project.unit.mqtt.username", ""));
+        mq.setBaseTopic(props.getProperty("project.unit.mqtt.baseTopic", "plc"));
+        try {
+            mq.setTrigger(MqttConfig.Trigger.valueOf(props.getProperty("project.unit.mqtt.trigger", MqttConfig.Trigger.BOTH.name())));
+        } catch (IllegalArgumentException ignored) {}
+        try {
+            mq.setBrokerPort(Integer.parseInt(props.getProperty("project.unit.mqtt.port", "1883")));
+            mq.setIntervalMs(Integer.parseInt(props.getProperty("project.unit.mqtt.intervalMs", "5000")));
+            mq.setMinGapMs(Integer.parseInt(props.getProperty("project.unit.mqtt.minGapMs", "200")));
+            mq.setKeepAliveSec(Integer.parseInt(props.getProperty("project.unit.mqtt.keepAliveSec", "60")));
+        } catch (NumberFormatException ignored) {}
+        mq.getPublishMap().clear();
+        try {
+            int mqCount = Integer.parseInt(props.getProperty("project.unit.mqtt.map.count", "0"));
+            for (int qi = 0; qi < Math.min(mqCount, MqttConfig.MAX_ENTRIES); qi++) {
+                String qp = "project.unit.mqtt.map." + qi + ".";
+                mq.getPublishMap().add(new MqttConfig.PublishEntry(
+                        props.getProperty(qp + "target", "DI2"),
+                        props.getProperty(qp + "topic", ""),
+                        Boolean.parseBoolean(props.getProperty(qp + "retain", "false")),
+                        Double.parseDouble(props.getProperty(qp + "deadband", "0")),
+                        Integer.parseInt(props.getProperty(qp + "decimals", "2"))));
+            }
+        } catch (NumberFormatException ignored) {}
 
         EStopConfig ecfg = project.getEStopConfig();
         ecfg.setEnabled(Boolean.parseBoolean(props.getProperty("project.estop.enabled", "false")));
