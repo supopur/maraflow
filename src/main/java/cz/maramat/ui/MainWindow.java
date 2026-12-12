@@ -12,6 +12,7 @@ import cz.maramat.model.BlockCatalog;
 import cz.maramat.model.BlockInstance;
 import cz.maramat.model.GraphicElement;
 import cz.maramat.model.IecLanguage;
+import cz.maramat.model.LadderBranch;
 import cz.maramat.model.LadderElement;
 import cz.maramat.model.LadderRung;
 import cz.maramat.model.Page;
@@ -119,6 +120,11 @@ public class MainWindow extends JFrame {
     private JCheckBoxMenuItem windowLibraryItem;
     private JCheckBoxMenuItem windowPlcLogItem;
     private JCheckBoxMenuItem windowScopeItem;
+    private JCheckBoxMenuItem windowProblemsItem;
+    private final cz.maramat.ui.panels.ProblemsPanel problemsPanel;
+    private final DockableSectionPanel problemsDock;
+    private javax.swing.Timer problemsTimer;
+    private JSplitPane bottomInnerSplit;
     private JMenu recentProjectsMenu;
     private final List<File> recentFiles = new ArrayList<>();
     private final List<FloatingPageWindow> floatingPageWindows = new ArrayList<>();
@@ -126,6 +132,7 @@ public class MainWindow extends JFrame {
     public MainWindow() {
         this.project = Project.createDefaultSampleProject();
         this.plcLogPanel = new PlcLogPanel();
+        this.problemsPanel = new cz.maramat.ui.panels.ProblemsPanel(this::navigateToProblem);
         this.simEngine = new SimulationEngine(this::onSimulationTickUiUpdate);
         this.scopePanel = new ScopePanel(() -> this.project, this.simEngine);
 
@@ -302,6 +309,30 @@ public class MainWindow extends JFrame {
                 }
         );
         plcLogDock.setPreferredSize(new Dimension(360, 195));
+
+        // 4b. Problems Dock: live project check
+        problemsDock = new DockableSectionPanel(
+                "Problems",
+                problemsPanel,
+                () -> {
+                    windowProblemsItem.setSelected(false);
+                    updateBottomDockLayout();
+                },
+                true,
+                this::updateBottomDockLayout,
+                () -> {
+                    windowProblemsItem.setSelected(true);
+                    updateBottomDockLayout();
+                }
+        );
+        problemsDock.setPreferredSize(new Dimension(420, 195));
+        editorToolbar.setProblemsAction(this::showProblemsDock);
+        problemsPanel.setOnCountsChanged(() -> editorToolbar.setProblemCounts(
+                problemsPanel.count(cz.maramat.compiler.Problem.Severity.ERROR),
+                problemsPanel.count(cz.maramat.compiler.Problem.Severity.WARNING)));
+        problemsTimer = new javax.swing.Timer(900, e -> runProjectCheck());
+        problemsTimer.setRepeats(true);
+        problemsTimer.start();
 
         bottomHorizontalSplit = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT);
         bottomHorizontalSplit.setBorder(null);
@@ -862,6 +893,16 @@ public class MainWindow extends JFrame {
         });
         windowMenu.add(windowPlcLogItem);
 
+        windowProblemsItem = new JCheckBoxMenuItem("Problems", false);
+        windowProblemsItem.addActionListener(e -> {
+            if (!windowProblemsItem.isSelected() && problemsDock.isFloating()) {
+                problemsDock.closeSection();
+            } else {
+                updateBottomDockLayout();
+            }
+        });
+        windowMenu.add(windowProblemsItem);
+
         windowMenu.addSeparator();
 
         JMenuItem showHomeItem = new JMenuItem("Homescreen");
@@ -873,9 +914,11 @@ public class MainWindow extends JFrame {
             if (libraryDock.isFloating()) libraryDock.redockToMainWindow();
             if (scopeDock.isFloating()) scopeDock.redockToMainWindow();
             if (plcLogDock.isFloating()) plcLogDock.redockToMainWindow();
+            if (problemsDock.isFloating()) problemsDock.redockToMainWindow();
             windowLibraryItem.setSelected(true);
             windowScopeItem.setSelected(false);
             windowPlcLogItem.setSelected(false);
+            windowProblemsItem.setSelected(false);
             updateLibraryDockLayout();
             updateBottomDockLayout();
         });
@@ -976,31 +1019,122 @@ public class MainWindow extends JFrame {
     }
 
     private void updateBottomDockLayout() {
-        boolean showScopeDocked = windowScopeItem != null && windowScopeItem.isSelected() && !scopeDock.isFloating();
-        boolean showLogDocked = windowPlcLogItem != null && windowPlcLogItem.isSelected() && !plcLogDock.isFloating();
+        List<java.awt.Component> docked = new ArrayList<>();
+        if (windowScopeItem != null && windowScopeItem.isSelected() && !scopeDock.isFloating()) docked.add(scopeDock);
+        if (windowProblemsItem != null && windowProblemsItem.isSelected() && !problemsDock.isFloating()) docked.add(problemsDock);
+        if (windowPlcLogItem != null && windowPlcLogItem.isSelected() && !plcLogDock.isFloating()) docked.add(plcLogDock);
 
-        if (showScopeDocked && showLogDocked) {
-            bottomHorizontalSplit.setLeftComponent(scopeDock);
-            bottomHorizontalSplit.setRightComponent(plcLogDock);
-            bottomHorizontalSplit.setDividerSize(4);
-            bottomHorizontalSplit.setDividerLocation((int) (getWidth() * 0.55));
-            verticalSplit.setBottomComponent(bottomHorizontalSplit);
-            verticalSplit.setDividerSize(4);
-            verticalSplit.setDividerLocation(Math.max(300, getHeight() - AppSettings.get().scale(250)));
-        } else if (showScopeDocked) {
-            verticalSplit.setBottomComponent(scopeDock);
-            verticalSplit.setDividerSize(4);
-            verticalSplit.setDividerLocation(Math.max(300, getHeight() - AppSettings.get().scale(250)));
-        } else if (showLogDocked) {
-            verticalSplit.setBottomComponent(plcLogDock);
-            verticalSplit.setDividerSize(4);
-            verticalSplit.setDividerLocation(Math.max(300, getHeight() - AppSettings.get().scale(250)));
+        java.awt.Component bottom;
+        if (docked.isEmpty()) {
+            bottom = null;
+        } else if (docked.size() == 1) {
+            bottom = docked.getFirst();
         } else {
-            verticalSplit.setBottomComponent(null);
+            java.awt.Component right;
+            if (docked.size() == 3) {
+                if (bottomInnerSplit == null) {
+                    bottomInnerSplit = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT);
+                    bottomInnerSplit.setBorder(null);
+                    bottomInnerSplit.setResizeWeight(0.6);
+                    bottomInnerSplit.setDividerSize(4);
+                }
+                bottomInnerSplit.setLeftComponent(docked.get(1));
+                bottomInnerSplit.setRightComponent(docked.get(2));
+                bottomInnerSplit.setDividerLocation((int) (getWidth() * 0.25));
+                right = bottomInnerSplit;
+            } else {
+                right = docked.get(1);
+            }
+            bottomHorizontalSplit.setLeftComponent(docked.getFirst());
+            bottomHorizontalSplit.setRightComponent(right);
+            bottomHorizontalSplit.setDividerSize(4);
+            bottomHorizontalSplit.setDividerLocation((int) (getWidth() * (docked.size() == 3 ? 0.4 : 0.55)));
+            bottom = bottomHorizontalSplit;
+        }
+        verticalSplit.setBottomComponent(bottom);
+        if (bottom == null) {
             verticalSplit.setDividerSize(0);
+        } else {
+            verticalSplit.setDividerSize(4);
+            verticalSplit.setDividerLocation(Math.max(300, getHeight() - AppSettings.get().scale(250)));
         }
         verticalSplit.revalidate();
         verticalSplit.repaint();
+    }
+
+    private void showProblemsDock() {
+        if (windowProblemsItem == null) return;
+        if (problemsDock.isFloating()) {
+            problemsDock.toFrontIfFloating();
+            return;
+        }
+        if (!windowProblemsItem.isSelected()) {
+            windowProblemsItem.setSelected(true);
+            updateBottomDockLayout();
+        }
+    }
+
+    /** Runs the project check and pushes the result to the Problems panel and the canvases. */
+    private void runProjectCheck() {
+        if (!projectOpen || project == null) {
+            problemsPanel.setProblems(List.of());
+            return;
+        }
+        List<cz.maramat.compiler.Problem> found;
+        try {
+            found = cz.maramat.compiler.ProjectChecker.check(project);
+        } catch (RuntimeException ex) {
+            // The model is mid-edit; the next tick sees it settled.
+            return;
+        }
+        problemsPanel.setProblems(found);
+        fbdCanvas.setProblems(found);
+    }
+
+    private void navigateToProblem(cz.maramat.compiler.Problem.Location loc) {
+        if (loc == null || !projectOpen) return;
+        int pageIdx = -1;
+        for (int i = 0; i < project.getPages().size(); i++) {
+            if (project.getPages().get(i).getName().equals(loc.page())) {
+                pageIdx = i;
+                break;
+            }
+        }
+        if (pageIdx < 0) return;
+        if (pageTabBar.getActivePageIndex() != pageIdx) pageTabBar.setActivePageIndex(pageIdx);
+        Page page = project.getPages().get(pageIdx);
+        switch (page.getLanguage()) {
+            case ST -> {
+                if (loc.line() > 0) stEditorPanel.goToLine(loc.line());
+            }
+            case LD -> {
+                for (int r = 0; r < page.getRungs().size(); r++) {
+                    if (rungContains(page.getRungs().get(r), loc.itemId())) {
+                        ladderCanvas.selectAndCenterRung(r);
+                        return;
+                    }
+                }
+            }
+            default -> {
+                BlockInstance b = loc.itemId() == null ? null : page.findBlockById(loc.itemId());
+                if (b != null) {
+                    fbdCanvas.selectAndCenterBlock(b);
+                    fbdCanvas.requestFocusInWindow();
+                }
+            }
+        }
+    }
+
+    private static boolean rungContains(LadderRung r, String id) {
+        if (id == null) return false;
+        List<LadderElement> all = new ArrayList<>(r.getMainElements());
+        all.addAll(r.getCoils());
+        for (LadderBranch br : r.getParallelBranches()) all.addAll(br.getElements());
+        for (LadderElement el : all) {
+            if (id.equals(el.getId())) return true;
+            if (el.getBlockInstance() != null && id.equals(el.getBlockInstance().getId())) return true;
+        }
+        return false;
     }
 
     // =========================================================================
@@ -1611,6 +1745,16 @@ public class MainWindow extends JFrame {
     private void actionCompile() {
         if (!projectOpen) return;
         CompilationReport report = BytecodeCompiler.compile(project);
+        List<cz.maramat.compiler.Problem> found = cz.maramat.compiler.ProjectChecker.check(project);
+        problemsPanel.setProblems(found);
+        fbdCanvas.setProblems(found);
+        int at = Math.min(2, report.logLines().size());
+        for (cz.maramat.compiler.Problem p : found) {
+            if (p.severity() == cz.maramat.compiler.Problem.Severity.INFO) continue;
+            String where = p.first() == null ? "" : " [" + p.first().label() + "]";
+            report.logLines().add(at++, p.severity() + where + ": " + p.message());
+        }
+        if (found.stream().anyMatch(p -> p.severity() != cz.maramat.compiler.Problem.Severity.INFO)) showProblemsDock();
         for (String line : report.logLines()) {
             plcLogPanel.appendLog(line);
         }

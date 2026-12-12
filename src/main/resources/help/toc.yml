@@ -32,6 +32,7 @@
     - editor/pages-and-macros
     - editor/batch-edit
     - editor/scope
+    - editor/problems
     - editor/shortcuts
 
 - section: st

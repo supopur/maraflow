@@ -125,6 +125,10 @@ public class DockableSectionPanel extends JPanel {
         return floatingDialog != null && floatingDialog.isVisible();
     }
 
+    public void toFrontIfFloating() {
+        if (floatingDialog != null && floatingDialog.isVisible()) floatingDialog.toFront();
+    }
+
     public void closeSection() {
         if (floatingDialog != null) {
             floatingDialog.setVisible(false);

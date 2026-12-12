@@ -253,6 +253,59 @@ public class FbdCanvas extends JPanel {
                 : Cursor.getPredefinedCursor(Cursor.CROSSHAIR_CURSOR));
     }
 
+    /** Problems per block id, worst first, from the live project check. */
+    private Map<String, List<cz.maramat.compiler.Problem>> problemsByBlock = Map.of();
+
+    public void setProblems(List<cz.maramat.compiler.Problem> problems) {
+        Map<String, List<cz.maramat.compiler.Problem>> m = new HashMap<>();
+        for (cz.maramat.compiler.Problem p : problems) {
+            for (cz.maramat.compiler.Problem.Location l : p.locations()) {
+                if (l.itemId() != null) m.computeIfAbsent(l.itemId(), k -> new ArrayList<>()).add(p);
+            }
+        }
+        if (m.equals(problemsByBlock)) return;
+        problemsByBlock = m;
+        repaint();
+    }
+
+    private Rectangle problemBadgeRect(BlockInstance b, int g) {
+        int size = Math.max(10, (int) Math.round(g * 1.1));
+        int x = (b.getGridX() + b.getGridWidth()) * g - size / 2;
+        int y = b.getGridY() * g - size / 2;
+        return new Rectangle(x, y, size, size);
+    }
+
+    private void paintProblemBadges(Graphics2D g2, Page page, int g) {
+        if (problemsByBlock.isEmpty()) return;
+        for (BlockInstance b : page.getBlocks()) {
+            List<cz.maramat.compiler.Problem> ps = problemsByBlock.get(b.getId());
+            if (ps == null) continue;
+            cz.maramat.compiler.Problem.Severity worst = ps.stream().map(cz.maramat.compiler.Problem::severity)
+                    .min(java.util.Comparator.naturalOrder()).orElse(cz.maramat.compiler.Problem.Severity.INFO);
+            Rectangle r = problemBadgeRect(b, g);
+            cz.maramat.ui.icons.VectorIcons.paintSeverity(g2, r.x, r.y, r.width, worst);
+        }
+    }
+
+    private String problemTooltip(Page page, int mx, int my, int g) {
+        if (problemsByBlock.isEmpty()) return null;
+        for (int i = page.getBlocks().size() - 1; i >= 0; i--) {
+            BlockInstance b = page.getBlocks().get(i);
+            List<cz.maramat.compiler.Problem> ps = problemsByBlock.get(b.getId());
+            if (ps == null) continue;
+            Rectangle r = problemBadgeRect(b, g);
+            r.grow(2, 2);
+            if (!r.contains(mx, my)) continue;
+            StringBuilder sb = new StringBuilder("<html>");
+            for (cz.maramat.compiler.Problem p : ps) {
+                sb.append("<b>").append(p.severity()).append("</b>&nbsp; ")
+                        .append(p.message().replace("&", "&amp;").replace("<", "&lt;")).append("<br>");
+            }
+            return sb.append("</html>").toString();
+        }
+        return null;
+    }
+
     public void clearSelection() {
         selectedBlockIds.clear();
         selectedGraphicIds.clear();
@@ -2443,6 +2496,9 @@ public class FbdCanvas extends JPanel {
         int my = event.getY();
         int g = getGridUnitPx();
 
+        String problemTip = problemTooltip(page, mx, my, g);
+        if (problemTip != null) return problemTip;
+
         PinHit pinHit = findPinAtPixel(page, mx, my);
         if (pinHit != null) {
             PinInstance p = pinHit.isInput
@@ -2521,6 +2577,7 @@ public class FbdCanvas extends JPanel {
         );
         FbdRenderer.paintPage(g2, page, gridPx, opts);
         FbdRenderer.paintDriverFlags(g2, project, page, gridPx, opts);
+        paintProblemBadges(g2, page, gridPx);
 
         if (creatingWire && wireStartPixel != null && wireCurrentPixel != null) {
             g2.setColor(new Color(0x00, 0x66, 0xCC));

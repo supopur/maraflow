@@ -55,7 +55,9 @@ class HelpQualityGateTest {
 
         Path helpRoot = Path.of("src/main/resources/help");
         try (Stream<Path> walk = Files.walk(helpRoot)) {
-            List<Path> files = walk.filter(Files::isRegularFile).toList();
+            // Skip hidden files such as Finder's .DS_Store, which are binary.
+            List<Path> files = walk.filter(Files::isRegularFile)
+                    .filter(f -> !f.getFileName().toString().startsWith(".")).toList();
             assertFalse(files.isEmpty());
 
             for (Path file : files) {

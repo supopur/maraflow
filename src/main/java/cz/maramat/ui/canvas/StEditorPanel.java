@@ -1896,6 +1896,21 @@ public class StEditorPanel extends JPanel {
         codePane.paste();
     }
 
+    /** Puts the caret at the start of a 1-based line and scrolls it into view. */
+    public void goToLine(int line) {
+        javax.swing.text.Element root = codePane.getDocument().getDefaultRootElement();
+        int idx = Math.clamp(line - 1, 0, Math.max(0, root.getElementCount() - 1));
+        javax.swing.text.Element el = root.getElement(idx);
+        codePane.requestFocusInWindow();
+        codePane.select(el.getStartOffset(), Math.max(el.getStartOffset(), el.getEndOffset() - 1));
+        try {
+            java.awt.geom.Rectangle2D r = codePane.modelToView2D(el.getStartOffset());
+            if (r != null) codePane.scrollRectToVisible(r.getBounds());
+        } catch (javax.swing.text.BadLocationException ignored) {
+            // Line just vanished.
+        }
+    }
+
     public void selectAllEditorText() {
         codePane.selectAll();
     }

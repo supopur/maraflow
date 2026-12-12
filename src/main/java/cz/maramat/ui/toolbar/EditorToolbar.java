@@ -480,7 +480,38 @@ public class EditorToolbar extends JToolBar {
 
         // Push everything strictly to the left
         add(Box.createHorizontalGlue());
+
+        errorsButton.setIcon(cz.maramat.ui.icons.VectorIcons.severityIcon(cz.maramat.compiler.Problem.Severity.ERROR));
+        warningsButton.setIcon(cz.maramat.ui.icons.VectorIcons.severityIcon(cz.maramat.compiler.Problem.Severity.WARNING));
+        for (javax.swing.JButton b : new javax.swing.JButton[]{errorsButton, warningsButton}) {
+            b.setFocusable(false);
+            b.putClientProperty("JButton.buttonType", "toolBarButton");
+            b.addActionListener(e -> problemsAction.run());
+            add(b);
+        }
+        errorsButton.setToolTipText("Errors");
+        warningsButton.setToolTipText("Warnings");
+        add(Box.createHorizontalStrut(4));
+        setProblemCounts(0, 0);
         updateSimState(SimulationEngine.State.STOPPED);
+    }
+
+    private final javax.swing.JButton errorsButton = new javax.swing.JButton();
+    private final javax.swing.JButton warningsButton = new javax.swing.JButton();
+    private Runnable problemsAction = () -> {
+    };
+
+    public void setProblemsAction(Runnable r) {
+        problemsAction = r == null ? () -> {
+        } : r;
+    }
+
+    /** Shows the live error and warning counts; both disappear when the project is clean. */
+    public void setProblemCounts(long errors, long warnings) {
+        errorsButton.setText(Long.toString(errors));
+        warningsButton.setText(Long.toString(warnings));
+        errorsButton.setVisible(errors > 0);
+        warningsButton.setVisible(warnings > 0);
     }
 
     public void setActivePageLanguage(IecLanguage language) {

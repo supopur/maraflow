@@ -124,6 +124,55 @@ public final class VectorIcons {
         };
     }
 
+    public static Icon severityIcon(cz.maramat.compiler.Problem.Severity sev) {
+        return new ScaledIcon(16, 16) {
+            @Override
+            protected void paintLogical(Component c, Graphics2D g2) {
+                paintSeverity(g2, 1, 1, 14, sev);
+            }
+        };
+    }
+
+    public static Color severityColor(cz.maramat.compiler.Problem.Severity sev) {
+        return switch (sev) {
+            case ERROR -> new Color(0xD3, 0x2F, 0x2F);
+            case WARNING -> new Color(0xF0, 0xA0, 0x20);
+            case INFO -> new Color(0x2F, 0x7D, 0xD3);
+        };
+    }
+
+    /** Error disc, warning triangle or info disc, {@code size} pixels wide at (x, y). */
+    public static void paintSeverity(Graphics2D g2, int x, int y, int size, cz.maramat.compiler.Problem.Severity sev) {
+        Object aa = g2.getRenderingHint(RenderingHints.KEY_ANTIALIASING);
+        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        g2.setColor(severityColor(sev));
+        float sw = Math.max(1.4f, size / 7f);
+        if (sev == cz.maramat.compiler.Problem.Severity.WARNING) {
+            Polygon tri = new Polygon(new int[]{x + size / 2, x + size, x}, new int[]{y, y + size, y + size}, 3);
+            g2.fillPolygon(tri);
+            g2.setColor(new Color(0x30, 0x20, 0x00));
+            g2.setStroke(new BasicStroke(sw, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            int cx = x + size / 2;
+            g2.drawLine(cx, y + size * 4 / 10, cx, y + size * 7 / 10);
+            g2.fillOval(cx - Math.round(sw / 2), y + size * 8 / 10, Math.round(sw), Math.round(sw));
+        } else {
+            g2.fillOval(x, y, size, size);
+            g2.setColor(Color.WHITE);
+            g2.setStroke(new BasicStroke(sw, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            int cx = x + size / 2;
+            if (sev == cz.maramat.compiler.Problem.Severity.ERROR) {
+                int d = size * 3 / 10;
+                int cy = y + size / 2;
+                g2.drawLine(cx - d, cy - d, cx + d, cy + d);
+                g2.drawLine(cx + d, cy - d, cx - d, cy + d);
+            } else {
+                g2.drawLine(cx, y + size * 45 / 100, cx, y + size * 75 / 100);
+                g2.fillOval(cx - Math.round(sw / 2), y + size * 2 / 10, Math.round(sw), Math.round(sw));
+            }
+        }
+        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, aa);
+    }
+
     public static Icon cursorToolIcon() {
         return new ScaledIcon(16, 16) {
             @Override

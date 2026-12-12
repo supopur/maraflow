@@ -316,10 +316,21 @@ public class ModulePropertiesDialog extends JDialog {
         return p;
     }
 
-    /** Block parameters as the editors currently show them. */
+    private boolean readingParamValues;
+
+    /**
+     * Block parameters as the editors currently show them. An editor that asks for its siblings
+     * while being read gets the stored values, which stops the lookup from going round in circles.
+     */
     private Map<String, String> currentParamValues() {
         Map<String, String> m = BlockParams.valuesWithDefaults(block);
-        for (Map.Entry<String, ParamEditor> e : paramEditors.entrySet()) m.put(e.getKey(), e.getValue().value());
+        if (readingParamValues) return m;
+        readingParamValues = true;
+        try {
+            for (Map.Entry<String, ParamEditor> e : paramEditors.entrySet()) m.put(e.getKey(), e.getValue().value());
+        } finally {
+            readingParamValues = false;
+        }
         return m;
     }
 
