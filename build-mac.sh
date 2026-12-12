@@ -73,8 +73,9 @@ if [[ "$DMG" == 1 ]]; then
     # release download for the update channel (macos-<arch>); opens as a drag-to-Applications window
     echo "==> Building $APP_NAME-$APP_VERSION.dmg..."
     rm -f "$DIST_DIR/$APP_NAME-$APP_VERSION.dmg"
+    # packaging/macos holds the FBD window background and its icon layout (render-dmg-background.sh)
     jpackage --type dmg --app-image "$DIST_DIR/$APP_NAME.app" --name "$APP_NAME" --app-version "$APP_VERSION" \
-      --vendor "Maramat" --mac-package-identifier "$BUNDLE_ID" --dest "$DIST_DIR"
+      --vendor "Maramat" --mac-package-identifier "$BUNDLE_ID" --resource-dir "$SCRIPT_DIR/packaging/macos" --dest "$DIST_DIR"
     echo "DMG: $DIST_DIR/$APP_NAME-$APP_VERSION.dmg"
 fi
 

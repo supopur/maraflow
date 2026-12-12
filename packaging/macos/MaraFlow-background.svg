@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400" viewBox="0 0 640 400" font-family="Segoe UI, Helvetica Neue, Helvetica, Arial, sans-serif" shape-rendering="crispEdges">
+  <rect width="640" height="400" fill="#ffffff"/>
+  <!-- faint editor grid -->
+  <defs><pattern id="grid" width="16" height="16" patternUnits="userSpaceOnUse"><rect x="0" y="0" width="1.2" height="1.2" fill="#dde3ea"/></pattern></defs>
+  <rect y="88" width="640" height="312" fill="url(#grid)"/>
+  <!-- Maramat logo: maramat-logo.svg (Maramat Loga_Banner long.svg), embedded as is -->
+  <g transform="translate(180,16) scale(0.56)" fill="#0f60aa" shape-rendering="geometricPrecision">
+  <g>
+    <path d="M43.04,20.83h12.33l17.33,24.66,17.32-24.66h12.17v58.34h-12.81v-23.37c0-4.83.08-10.31.16-14.58h-.16c-2.74,4.11-5.64,8.38-8.54,12.49l-8.46,12.01-8.46-12.01c-2.9-4.11-5.8-8.38-8.54-12.49h-.16c.08,4.27.16,9.75.16,14.58v23.37h-12.33V20.83Z"/>
+    <path d="M131.11,20.83h13.05l23.37,58.34h-13.7l-4.75-12.25h-23.45l-4.75,12.25h-13.13l23.37-58.34ZM145.29,56.85l-2.34-6.29c-1.77-4.83-3.87-10.64-5.32-14.99h-.16c-1.61,4.59-3.63,10.15-5.56,15.07l-2.42,6.21h15.79Z"/>
+    <path d="M173.09,20.83h21.43c6.29,0,11.2,1.05,15.23,3.95,4.03,2.9,6.77,7.66,6.77,14.02,0,7.74-4.19,13.62-11.28,16.36l15.87,24.01h-14.67l-14.34-22.16h-6.2v22.16h-12.81V20.83ZM193.8,46.86c3.22,0,5.4-.4,7.17-1.61s2.74-3.46,2.74-5.88c0-2.58-1.05-4.75-2.74-5.96-1.69-1.21-3.95-1.61-7.17-1.61h-7.9v15.07h7.9Z"/>
+    <path d="M245.93,20.83h13.05l23.37,58.34h-13.7l-4.75-12.25h-23.45l-4.75,12.25h-13.13l23.37-58.34ZM260.11,56.85l-2.34-6.29c-1.77-4.83-3.87-10.64-5.32-14.99h-.16c-1.61,4.59-3.63,10.15-5.56,15.07l-2.42,6.21h15.79Z"/>
+    <path d="M287.91,20.83h12.33l17.33,24.66,17.33-24.66h12.17v58.34h-12.81v-23.37c0-4.83.08-10.31.16-14.58h-.16c-2.74,4.11-5.64,8.38-8.54,12.49l-8.46,12.01-8.46-12.01c-2.9-4.11-5.8-8.38-8.54-12.49h-.16c.08,4.27.16,9.75.16,14.58v23.37h-12.33V20.83Z"/>
+    <path d="M375.98,20.83h13.05l23.37,58.34h-13.7l-4.75-12.25h-23.45l-4.75,12.25h-13.13l23.37-58.34ZM390.16,56.85l-2.34-6.29c-1.77-4.83-3.87-10.64-5.32-14.99h-.16c-1.61,4.59-3.63,10.15-5.56,15.07l-2.42,6.21h15.79Z"/>
+    <path d="M425.29,32.03h-18.86v-11.2h50.52v11.2h-18.86v47.14h-12.81v-47.14Z"/>
+  </g>
+  <rect x="30.29" y="44.85" width="6.14" height="46.95"/>
+  <rect x="36.42" y="85.78" width="41.53" height="6.01"/>
+  <rect x="463.58" y="8.2" width="6.14" height="46.95" transform="translate(933.29 63.35) rotate(180)"/>
+  <rect x="422.05" y="8.2" width="41.53" height="6.01" transform="translate(885.62 22.42) rotate(180)"/>
+  </g>
+  <g>
+    <rect x="48" y="128" width="214" height="176" fill="#c0c0c0"/>
+    <rect x="48" y="96" width="214" height="32" fill="#0f60aa"/>
+    <rect x="49" y="129" width="31" height="15" fill="#d4efdf"/>
+    <rect x="231" y="129" width="31" height="15" fill="#d4efdf"/>
+    <line x1="48" y1="144" x2="80" y2="144" stroke="#888888"/>
+    <line x1="230" y1="144" x2="262" y2="144" stroke="#888888"/>
+    <text x="50" y="140" font-size="12">EN</text>
+    <text x="260" y="140" font-size="12" text-anchor="end">OUT</text>
+    <text x="155" y="110" font-size="13" font-weight="bold" fill="#fff" text-anchor="middle">APP</text>
+    <text x="155" y="125" font-size="13" font-weight="bold" fill="#fff" text-anchor="middle">MaraFlow</text>
+    <g stroke="#000" fill="none">
+      <rect x="48" y="96" width="214" height="208"/>
+      <line x1="48" y1="128" x2="262" y2="128"/>
+      <line x1="80" y1="128" x2="80" y2="304"/>
+      <line x1="230" y1="128" x2="230" y2="304"/>
+    </g>
+  </g>
+  <g>
+    <rect x="378" y="128" width="214" height="176" fill="#c0c0c0"/>
+    <rect x="378" y="96" width="214" height="32" fill="#0f60aa"/>
+    <rect x="379" y="129" width="31" height="15" fill="#d4efdf"/>
+    <rect x="561" y="129" width="31" height="15" fill="#d4efdf"/>
+    <line x1="378" y1="144" x2="410" y2="144" stroke="#888888"/>
+    <line x1="560" y1="144" x2="592" y2="144" stroke="#888888"/>
+    <text x="380" y="140" font-size="12">IN</text>
+    <text x="590" y="140" font-size="12" text-anchor="end">ENO</text>
+    <text x="485" y="110" font-size="13" font-weight="bold" fill="#fff" text-anchor="middle">FOLDER</text>
+    <text x="485" y="125" font-size="13" font-weight="bold" fill="#fff" text-anchor="middle">Applications</text>
+    <g stroke="#000" fill="none">
+      <rect x="378" y="96" width="214" height="208"/>
+      <line x1="378" y1="128" x2="592" y2="128"/>
+      <line x1="410" y1="128" x2="410" y2="304"/>
+      <line x1="560" y1="128" x2="560" y2="304"/>
+    </g>
+  </g>
+  <!-- constant on the unconnected EN input, as the editor shows it -->
+  <rect x="16" y="128" width="32" height="16" fill="#fff" stroke="#000"/>
+  <text x="32" y="140" font-size="12" text-anchor="middle">(=1)</text>
+  <!-- BOOL wire OUT -> IN -->
+  <line x1="262" y1="136" x2="378" y2="136" stroke="#1e8449" stroke-width="2"/>
+  <!-- BTN, bound to IN like a visual button in the editor -->
+  <text x="274" y="177" font-size="11" fill="#444">-&gt; IN</text>
+  <rect x="274" y="180" width="92" height="36" fill="#e2e6ea" stroke="#000"/>
+  <path d="M275,215 V181 H365" stroke="#fff" fill="none"/>
+  <text x="320" y="203" font-size="14" font-weight="bold" text-anchor="middle">DRAG &#x2192;</text>
+  <text x="320" y="338" font-size="13" fill="#444" text-anchor="middle">Drag MaraFlow onto Applications to install it.</text>
+</svg>
