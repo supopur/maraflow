@@ -1,7 +1,6 @@
 package cz.maramat.ui.dialogs;
 
 import cz.maramat.model.BlockCatalog;
-import cz.maramat.model.BlockDefinition;
 import cz.maramat.model.BlockInstance;
 import cz.maramat.model.DataType;
 import cz.maramat.model.HeaderColor;
@@ -9,6 +8,11 @@ import cz.maramat.model.Page;
 import cz.maramat.model.PinInstance;
 import cz.maramat.model.PlcThread;
 import cz.maramat.model.Project;
+import cz.maramat.model.params.BlockParams;
+import cz.maramat.model.params.ParamKind;
+import cz.maramat.model.params.ParamSpec;
+import cz.maramat.ui.params.ParamEditor;
+import cz.maramat.ui.params.ParamEditors;
 import cz.maramat.ui.icons.VectorIcons;
 
 import javax.swing.BorderFactory;
@@ -54,23 +58,10 @@ public class ModulePropertiesDialog extends JDialog {
     private String editedDescription;
 
     private final Map<String, JComponent> specificControls = new LinkedHashMap<>();
+    private final Map<String, ParamEditor> paramEditors = new LinkedHashMap<>();
     private JTable propTable;
     private JTable macroPinTable;
     private MacroPinsTableModel macroPinsModel;
-
-    private static final String[] STM32_PIN_IDS = {
-            "PA0", "PA1", "PA2", "PA3", "PA4", "PA5", "PA6", "PA7",
-            "PB0", "PB1", "PB2", "PB3", "PB4", "PB5", "PB6", "PB7",
-            "PC0", "PC1", "PC2", "PC3", "PC4", "PC5", "PC6", "PC7",
-            "PD0", "PD1", "PD2", "PD3", "PD4", "PD5", "PD6", "PD7"
-    };
-
-    private static final String[] DIO_PIN_IDS = {
-            "DIO2", "DIO3", "DIO4", "DIO5", "DIO6", "DIO7",
-            "DIO9", "DIO10", "DIO11", "DIO12", "DIO13", "DIO14", "DIO15",
-            "DIO16", "DIO17", "DIO18", "DIO19", "DIO20", "DIO21",
-            "DIO22", "DIO23", "DIO24", "DIO25", "DIO26", "DIO27"
-    };
 
     public ModulePropertiesDialog(Frame owner, Page page, BlockInstance block) {
         this(owner, null, page, block);
@@ -125,7 +116,7 @@ public class ModulePropertiesDialog extends JDialog {
         // 2. Right: Block-Specific Configuration Panel
         JPanel specificsPanel = buildBlockSpecificsPanel();
         JScrollPane specificsScroll = new JScrollPane(specificsPanel);
-        specificsScroll.setBorder(BorderFactory.createTitledBorder("Block Specifics (" + block.getTypeName() + ")"));
+        specificsScroll.setBorder(BorderFactory.createTitledBorder(block.getTypeName() + " Parameters"));
         specificsScroll.setPreferredSize(new Dimension(285, 240));
 
         JPanel centerSplit = new JPanel(new BorderLayout(8, 0));
@@ -164,48 +155,7 @@ public class ModulePropertiesDialog extends JDialog {
         gbc.fill = GridBagConstraints.HORIZONTAL;
         gbc.anchor = GridBagConstraints.NORTHWEST;
 
-        BlockDefinition def = BlockCatalog.getById(defId);
         int row = 0;
-
-        if (def != null && def.isVariableInputCount()) {
-            int curCount = Integer.parseInt(block.getCustomProperties().getOrDefault("InputCount", "2"));
-            JSpinner sp = new JSpinner(new SpinnerNumberModel(curCount, 2, 16, 1));
-            addRow(p, gbc, row++, "Input Pin Count:", sp);
-            specificControls.put("InputCount", sp);
-        }
-
-        if ("Main.Switches.Demux".equals(defId)) {
-            int curCount = 2;
-            try {
-                curCount = Math.clamp(Integer.parseInt(block.getCustomProperties().getOrDefault("OutputCount", "2").trim()), 2, 16);
-            } catch (NumberFormatException ignored) {}
-            JSpinner sp = new JSpinner(new SpinnerNumberModel(curCount, 2, 16, 1));
-            addRow(p, gbc, row++, "Output Pin Count:", sp);
-            specificControls.put("OutputCount", sp);
-        }
-
-        if (def != null && def.isConfigurableDataType()) {
-            String curDt = block.getCustomProperties().getOrDefault("DataType", "INT");
-            JComboBox<DataType> dtBox = new JComboBox<>(DataType.values());
-            dtBox.setSelectedItem(DataType.valueOf(curDt));
-            addRow(p, gbc, row++, "Data Type:", dtBox);
-            specificControls.put("DataType", dtBox);
-        }
-
-        if ("Math.Div".equals(defId)) {
-            boolean modOut = Boolean.parseBoolean(block.getCustomProperties().getOrDefault("ModuloOut", "false"));
-            javax.swing.JCheckBox modBox = new javax.swing.JCheckBox("Enable Mod output pin", modOut);
-            addRow(p, gbc, row++, "Modulo out:", modBox);
-            specificControls.put("ModuloOut", modBox);
-        }
-
-        if ("Main.Conversion.PackBits".equals(defId) || "Main.Conversion.UnpackBits".equals(defId)) {
-            String order = block.getCustomProperties().getOrDefault("BitOrder", "LSB");
-            JComboBox<String> orderBox = new JComboBox<>(new String[]{"LSB", "MSB"});
-            orderBox.setSelectedItem("MSB".equalsIgnoreCase(order) ? "MSB" : "LSB");
-            addRow(p, gbc, row++, "Bit Order:", orderBox);
-            specificControls.put("BitOrder", orderBox);
-        }
 
         if ("Main.Timers.DecodeDate".equals(defId) || "Main.Timers.EncodeDate".equals(defId)) {
             cz.maramat.model.TimeZoneRule curRule = cz.maramat.model.TimeZoneRule.fromBlock(block);
@@ -274,56 +224,15 @@ public class ModulePropertiesDialog extends JDialog {
         }
 
         {
-            for (Map.Entry<String, String> entry : block.getCustomProperties().entrySet()) {
-                String k = entry.getKey();
-                if (k.equals("InputCount") || k.equals("OutputCount") || k.equals("DataType") || k.equals("ModuloOut") || k.equals("BitOrder")
-                        || k.equals("TimeZone") || k.startsWith("Tz")) continue;
-                String v = entry.getValue();
-
-                if (k.equals("InputType")) {
-                    JComboBox<String> modeBox = new JComboBox<>(new String[]{"Switch", "Slider"});
-                    modeBox.setSelectedItem(v);
-                    addRow(p, gbc, row++, "Input Mode:", modeBox);
-                    specificControls.put(k, modeBox);
-                } else if (k.equals("SwitchMode")) {
-                    JComboBox<String> swBox = new JComboBox<>(new String[]{"Toggle", "Momentary"});
-                    swBox.setSelectedItem(v);
-                    addRow(p, gbc, row++, "Switch Mode:", swBox);
-                    specificControls.put(k, swBox);
-                } else if (k.equals("TimerMode")) {
-                    JComboBox<String> tmBox = new JComboBox<>(new String[]{"TON (On-Delay)", "TOF (Off-Delay)", "TP (Pulse)"});
-                    tmBox.setSelectedItem(v);
-                    addRow(p, gbc, row++, "Timer Mode:", tmBox);
-                    specificControls.put(k, tmBox);
-                } else if (k.equals("BitOp")) {
-                    JComboBox<String> opBox = new JComboBox<>(new String[]{"BAND", "BOR", "BXOR", "BNOT", "SHL", "SHR", "ROL", "ROR", "BSET", "BCLR", "BTST"});
-                    opBox.setSelectedItem(v);
-                    addRow(p, gbc, row++, "Bitwise Operation:", opBox);
-                    specificControls.put(k, opBox);
-                } else if (k.equals("WordOp")) {
-                    JComboBox<String> opBox = new JComboBox<>(new String[]{"PackWords", "UnpackWords", "SwapBytes"});
-                    opBox.setSelectedItem(v);
-                    addRow(p, gbc, row++, "Word Operation:", opBox);
-                    specificControls.put(k, opBox);
-                } else if (k.equals("LutMode")) {
-                    JComboBox<String> lutBox = new JComboBox<>(new String[]{"Table (Exact Index)", "Interpolate (Linear)"});
-                    lutBox.setSelectedItem(v);
-                    addRow(p, gbc, row++, "Lookup Mode:", lutBox);
-                    specificControls.put(k, lutBox);
-                } else if (k.equals("TimeUnit")) {
-                    JComboBox<String> uBox = new JComboBox<>(new String[]{"per Second", "per Minute", "per Hour"});
-                    uBox.setSelectedItem(v);
-                    addRow(p, gbc, row++, "Time Base:", uBox);
-                    specificControls.put(k, uBox);
-                } else if (k.equals("SysCmd")) {
-                    JComboBox<String> cmdBox = new JComboBox<>(new String[]{
-                            "FAULT", "STOP", "PAUSE", "ESTOP",
-                            "CLEAR_RETENTIVE", "FLUSH_RETENTIVE", "REBOOT", "ENTER_DFU"
-                    });
-                    cmdBox.setSelectedItem(v);
-                    addRow(p, gbc, row++, "System Command:", cmdBox);
-                    specificControls.put(k, cmdBox);
-                } else if (k.equals("TableData") && "Control.LookupTable".equals(defId)) {
+            Map<String, String> props = BlockParams.valuesWithDefaults(block);
+            ParamEditors.Context ctx = new ParamEditors.Context(project, block,
+                    BlockParams.pinUsage(project), this::currentParamValues);
+            for (ParamSpec spec : BlockParams.specsFor(block)) {
+                String k = spec.key();
+                // The time zone section above edits these together.
+                if (k.equals("TimeZone") || k.startsWith("Tz")) continue;
+                String v = props.get(k);
+                if (spec.kind() == ParamKind.LOOKUP_TABLE) {
                     JPanel lutPanel = new JPanel(new BorderLayout(6, 0));
                     JTextField summaryField = new JTextField(formatLutSummary(v), 18);
                     summaryField.setEditable(false);
@@ -339,301 +248,54 @@ public class ModulePropertiesDialog extends JDialog {
                     });
                     lutPanel.add(summaryField, BorderLayout.CENTER);
                     lutPanel.add(editBtn, BorderLayout.EAST);
-                    addRow(p, gbc, row++, "Lookup Table:", lutPanel);
+                    addRow(p, gbc, row++, spec.label() + ":", lutPanel);
                     specificControls.put(k, lutPanel);
-                } else if (k.equals("RetentiveEeprom")) {
-                    JComboBox<String> retBox = new JComboBox<>(new String[]{"false", "true"});
-                    retBox.setSelectedItem(v);
-                    addRow(p, gbc, row++, "Retentive (EEPROM):", retBox);
-                    specificControls.put(k, retBox);
-                } else if (k.equals("HardwareChannel")) {
-                    JComboBox<String> chBox = new JComboBox<>(STM32_PIN_IDS);
-                    chBox.setEditable(true);
-                    chBox.setSelectedItem(v);
-                    addRow(p, gbc, row++, "Hardware Pin:", chBox);
-                    specificControls.put(k, chBox);
-                } else if (k.equals("RegisterName")) {
-                    List<String> regNames = project != null
-                            ? project.getAllKnownRegisterAndTagNames()
-                            : List.of("REG_0", "REG_1", "REG_2", "REG_3", "REG_4", "REG_5", "REG_6", "REG_7");
-                    JComboBox<String> regBox = new JComboBox<>(regNames.toArray(new String[0]));
-                    regBox.setEditable(true);
-                    regBox.setSelectedItem(v);
-                    addRow(p, gbc, row++, "Register / Tag:", regBox);
-                    specificControls.put(k, regBox);
-                } else if (k.equals("TriggerMode")) {
-                    JComboBox<String> trigBox = new JComboBox<>(new String[]{
-                            "Continuous (While En=1)",
-                            "Rising Edge (0 -> 1)"
-                    });
-                    trigBox.setSelectedItem(v);
-                    addRow(p, gbc, row++, "Trigger Mode:", trigBox);
-                    specificControls.put(k, trigBox);
-                } else if (k.equals("InterruptSource")) {
-                    JComboBox<String> srcBox = new JComboBox<>(cz.maramat.model.TargetPinMap.diChannels());
-                    String selVal = v != null ? v.trim().toUpperCase() : "DI2";
-                    if (selVal.startsWith("EXTI_")) selVal = selVal.substring("EXTI_".length());
-                    if (!selVal.startsWith("DI")) selVal = "DI2";
-                    srcBox.setSelectedItem(selVal);
-                    addRow(p, gbc, row++, "Interrupt Pin:", srcBox);
-                    specificControls.put(k, srcBox);
-                } else if (k.equals("TriggerEdge")) {
-                    JComboBox<String> edgeBox = new JComboBox<>(new String[]{"RISING", "FALLING", "BOTH"});
-                    edgeBox.setSelectedItem(v);
-                    addRow(p, gbc, row++, "Trigger Edge:", edgeBox);
-                    specificControls.put(k, edgeBox);
-                } else if (k.equals("CaptureMode")) {
-                    JComboBox<String> capBox = new JComboBox<>(new String[]{
-                            "GPIO State",
-                            "Pulse Width (us)",
-                            "Period (us)",
-                            "Edge Count"
-                    });
-                    String selCap = switch (v == null ? "" : v.trim().toUpperCase()) {
-                        case "GPIO_STATE", "GPIO_STATE (0/1)", "GPIO STATE" -> "GPIO State";
-                        case "PERIOD_US", "PERIOD (US)" -> "Period (us)";
-                        case "EDGE_COUNT", "EDGE COUNT" -> "Edge Count";
-                        default -> "Pulse Width (us)";
-                    };
-                    capBox.setSelectedItem(selCap);
-                    addRow(p, gbc, row++, "Capture Mode:", capBox);
-                    specificControls.put(k, capBox);
-                } else if (k.equals("LatchPolicy")) {
-                    JComboBox<String> latchBox = new JComboBox<>(new String[]{
-                            "HOLD_FIRST_UNTIL_RST",
-                            "OVERWRITE_LATEST"
-                    });
-                    latchBox.setSelectedItem(v);
-                    addRow(p, gbc, row++, "Latch Policy:", latchBox);
-                    specificControls.put(k, latchBox);
-                } else if (k.equals("PidMode") && "Math.PID".equals(defId)) {
-                    JComboBox<String> pidModeBox = new JComboBox<>(new String[]{"Compact", "Industrial"});
-                    pidModeBox.setSelectedItem(v);
-                    addRow(p, gbc, row++, "PID Mode:", pidModeBox);
-                    specificControls.put(k, pidModeBox);
-                } else if (k.equals("Action") && "Math.PID".equals(defId)) {
-                    JComboBox<String> actBox = new JComboBox<>(new String[]{"Reverse (Heating)", "Direct (Cooling)"});
-                    actBox.setSelectedItem(v);
-                    addRow(p, gbc, row++, "Control Action:", actBox);
-                    specificControls.put(k, actBox);
-                } else if (k.equals("GainForm") && "Math.PID".equals(defId)) {
-                    JComboBox<String> formBox = new JComboBox<>(new String[]{"Parallel", "ISA (Kp, Ti, Td)"});
-                    formBox.setSelectedItem(v);
-                    addRow(p, gbc, row++, "Gain Form:", formBox);
-                    specificControls.put(k, formBox);
-                } else if (k.equals("DerivSource") && "Math.PID".equals(defId)) {
-                    JComboBox<String> dBox = new JComboBox<>(new String[]{"On Measurement", "On Error"});
-                    dBox.setSelectedItem(v != null && v.startsWith("On Measurement") ? "On Measurement" : (v != null && v.startsWith("On Error") ? "On Error" : "On Measurement"));
-                    addRow(p, gbc, row++, "Derivative:", dBox);
-                    specificControls.put(k, dBox);
-                } else if (k.equals("PwmMode") && "IO.PWM".equals(defId)) {
-                    JComboBox<String> modeBox = new JComboBox<>(new String[]{"Hardware Timer", "Software PWM"});
-                    modeBox.setSelectedItem(v);
-                    addRow(p, gbc, row++, "PWM Mode:", modeBox);
-                    specificControls.put(k, modeBox);
-                } else if (k.equals("Channel") && defId.startsWith("IO.")) {
-                    String[] channels = buildChannelOptionsForBlock(defId);
-                    JComboBox<String> chBox = new JComboBox<>(channels);
-                    chBox.setEditable(!"IO.PWM".equals(defId) && !"IO.ServoPwm".equals(defId));
-                    chBox.setSelectedItem(v);
-                    addRow(p, gbc, row++, "I/O Channel:", chBox);
-                    specificControls.put(k, chBox);
-                    if ("IO.PWM".equals(defId) && specificControls.get("PwmMode") instanceof JComboBox<?> rawModeBox) {
-                        @SuppressWarnings("unchecked")
-                        JComboBox<String> modeBox = (JComboBox<String>) rawModeBox;
-                        Runnable syncPwmChannels = () -> {
-                            boolean soft = "Software PWM".equals(modeBox.getSelectedItem());
-                            String prev = chBox.getSelectedItem() != null ? chBox.getSelectedItem().toString() : "";
-                            String[] opts = soft ? cz.maramat.model.TargetPinMap.softPwmChannels()
-                                    : cz.maramat.model.TargetPinMap.hwPwmChannels();
-                            chBox.setModel(new javax.swing.DefaultComboBoxModel<>(opts));
-                            String prevDigits = prev.replaceAll("[^0-9]", "");
-                            String desired = (soft ? "SOFTPWM" : "PWM") + prevDigits;
-                            boolean matched = false;
-                            for (String o : opts) {
-                                if (o.equalsIgnoreCase(desired)) {
-                                    chBox.setSelectedItem(o);
-                                    matched = true;
-                                    break;
-                                }
-                            }
-                            if (!matched && opts.length > 0) {
-                                chBox.setSelectedIndex(0);
-                            }
-                        };
-                        modeBox.addActionListener(ev -> syncPwmChannels.run());
-                    }
-                } else if ((k.equals("CoilA") || k.equals("CoilB") || k.equals("CoilC") || k.equals("CoilD") || k.equals("StepPin") || k.equals("DirPin"))
-                        && defId.startsWith("IO.Stepper")) {
-                    JComboBox<String> doBox = new JComboBox<>(cz.maramat.model.TargetPinMap.doChannels());
-                    doBox.setSelectedItem(v);
-                    addRow(p, gbc, row++, k + ":", doBox);
-                    specificControls.put(k, doBox);
-                } else if ((k.equals("CoilE") || k.equals("EnPin")) && defId.startsWith("IO.Stepper")) {
-                    JComboBox<String> doOptBox = new JComboBox<>(cz.maramat.model.TargetPinMap.doChannelsWithNone());
-                    doOptBox.setSelectedItem(v);
-                    addRow(p, gbc, row++, k + ":", doOptBox);
-                    specificControls.put(k, doOptBox);
-                } else if (k.equals("CoilCount") && "IO.StepperCoil".equals(defId)) {
-                    JComboBox<String> ccBox = new JComboBox<>(new String[]{"4", "3", "5"});
-                    ccBox.setSelectedItem(v);
-                    addRow(p, gbc, row++, "Coil Count:", ccBox);
-                    specificControls.put(k, ccBox);
-                } else if (k.equals("StepMode") && "IO.StepperCoil".equals(defId)) {
-                    JComboBox<String> smBox = new JComboBox<>(new String[]{"Full-Step 2-Phase", "Wave 1-Phase", "Half-Step"});
-                    smBox.setSelectedItem(v);
-                    addRow(p, gbc, row++, "Step Mode:", smBox);
-                    specificControls.put(k, smBox);
-                } else if (k.equals("CtrlMode") && defId.startsWith("IO.Stepper")) {
-                    JComboBox<String> cmBox = new JComboBox<>(new String[]{"Relative Steps", "Absolute Pos", "Velocity"});
-                    cmBox.setSelectedItem(v);
-                    addRow(p, gbc, row++, "Control Mode:", cmBox);
-                    specificControls.put(k, cmBox);
-                } else if (k.equals("EnActiveLow") && "IO.StepperStepDir".equals(defId)) {
-                    JComboBox<String> eaBox = new JComboBox<>(new String[]{"true", "false"});
-                    eaBox.setSelectedItem(v);
-                    addRow(p, gbc, row++, "Enable Active Low:", eaBox);
-                    specificControls.put(k, eaBox);
-                } else if (k.equals("FreqHz") && "IO.ServoPwm".equals(defId)) {
-                    JComboBox<String> fqBox = new JComboBox<>(new String[]{"50", "100", "200", "333"});
-                    fqBox.setEditable(true);
-                    fqBox.setSelectedItem(v);
-                    addRow(p, gbc, row++, "PWM Freq (Hz):", fqBox);
-                    specificControls.put(k, fqBox);
-                } else if (k.equals("EncMode") && "IO.Encoder".equals(defId)) {
-                    JComboBox<String> emBox = new JComboBox<>(new String[]{"HW Timer (TIM3/TIM4)", "SW EXTI (Any DI)"});
-                    emBox.setSelectedItem(v);
-                    addRow(p, gbc, row++, "Encoder Mode:", emBox);
-                    specificControls.put(k, emBox);
-                } else if ((k.equals("PinA") || k.equals("PinB")) && "IO.Encoder".equals(defId)) {
-                    JComboBox<String> diBox = new JComboBox<>(cz.maramat.model.TargetPinMap.diChannels());
-                    diBox.setSelectedItem(v);
-                    addRow(p, gbc, row++, k + ":", diBox);
-                    specificControls.put(k, diBox);
-                } else if (k.equals("InputPin") && "IO.Tachometer".equals(defId)) {
-                    JComboBox<String> diBox = new JComboBox<>(cz.maramat.model.TargetPinMap.diChannels());
-                    diBox.setSelectedItem(v);
-                    addRow(p, gbc, row++, "Input Pin:", diBox);
-                    specificControls.put(k, diBox);
-                } else if (k.equals("DeviceAddressHex") && ("Comm.I2C.TMP75".equals(defId) || "Comm.I2C.BME280".equals(defId) || "Comm.I2C.SHT40".equals(defId))) {
-                    String[] opts = switch (defId) {
-                        case "Comm.I2C.BME280" -> new String[]{
-                                "0x76 (SDO=GND)",
-                                "0x77 (SDO=VDD)"
-                        };
-                        case "Comm.I2C.SHT40" -> new String[]{
-                                "0x44 (SHT40-AD1B)",
-                                "0x45 (SHT40-BD1B)"
-                        };
-                        default -> new String[]{
-                                "0x48 (A2=0, A1=0, A0=0)",
-                                "0x49 (A2=0, A1=0, A0=1)",
-                                "0x4A (A2=0, A1=1, A0=0)",
-                                "0x4B (A2=0, A1=1, A0=1)",
-                                "0x4C (A2=1, A1=0, A0=0)",
-                                "0x4D (A2=1, A1=0, A0=1)",
-                                "0x4E (A2=1, A1=1, A0=0)",
-                                "0x4F (A2=1, A1=1, A0=1)"
-                        };
-                    };
-                    JComboBox<String> addrBox = new JComboBox<>(opts);
-                    addrBox.setEditable(true);
-                    String match = v;
-                    for (int i = 0; i < addrBox.getItemCount(); i++) {
-                        if (addrBox.getItemAt(i).startsWith(v)) {
-                            match = addrBox.getItemAt(i);
-                            break;
-                        }
-                    }
-                    addrBox.setSelectedItem(match);
-                    String label = switch (defId) {
-                        case "Comm.I2C.BME280" -> "BME280 I2C Address:";
-                        case "Comm.I2C.SHT40" -> "SHT40 I2C Address:";
-                        default -> "TMP75 I2C Address:";
-                    };
-                    addRow(p, gbc, row++, label, addrBox);
-                    specificControls.put(k, addrBox);
-                } else if (k.equals("OneWirePin") && defId.startsWith("Comm.DS18B20")) {
-                    JComboBox<String> pinBox = new JComboBox<>(DIO_PIN_IDS);
-                    pinBox.setSelectedItem(v);
-                    addRow(p, gbc, row++, "1-Wire DIO Pin:", pinBox);
-                    specificControls.put(k, pinBox);
-                } else if (k.equals("RomAddress") && defId.startsWith("Comm.DS18B20")) {
-                    JComboBox<String> romBox = new JComboBox<>(new String[]{
-                            "AUTO:0", "AUTO:1", "AUTO:2", "AUTO:3"
-                    });
-                    romBox.setEditable(true);
-                    romBox.setSelectedItem(v);
-                    JButton scanBtn = new JButton("Scan");
-                    scanBtn.addActionListener(ev -> scanOneWireIntoCombo(romBox));
-                    JPanel romPanel = new JPanel(new BorderLayout(4, 0));
-                    romPanel.add(romBox, BorderLayout.CENTER);
-                    romPanel.add(scanBtn, BorderLayout.EAST);
-                    addRow(p, gbc, row++, "Target ROM / Index:", romPanel);
-                    specificControls.put(k, romBox);
-                } else if (k.equals("ResolutionBits") && defId.startsWith("Comm.DS18B20")) {
-                    JComboBox<String> resBox = new JComboBox<>(new String[]{"9", "10", "11", "12"});
-                    resBox.setSelectedItem(v);
-                    addRow(p, gbc, row++, "Resolution (bits):", resBox);
-                    specificControls.put(k, resBox);
-                } else if ((k.equals("SclPin") || k.equals("SdaPin")) && "IO.CH455G".equals(defId)) {
-                    JComboBox<String> pinBox = new JComboBox<>(DIO_PIN_IDS);
-                    pinBox.setSelectedItem(v);
-                    addRow(p, gbc, row++, k.equals("SclPin") ? "SCL DIO Pin:" : "SDA DIO Pin:", pinBox);
-                    specificControls.put(k, pinBox);
-                } else if (k.equals("DisplayMode") && "IO.CH455G".equals(defId)) {
-                    JComboBox<String> modeBox = new JComboBox<>(new String[]{
-                            "Number (Float / Int)",
-                            "Raw Digits / Segments"
-                    });
-                    modeBox.setSelectedItem(v.startsWith("Raw") ? "Raw Digits / Segments" : "Number (Float / Int)");
-                    addRow(p, gbc, row++, "Display Mode:", modeBox);
-                    specificControls.put(k, modeBox);
-                } else if (k.equals("DigitMask") && "IO.CH455G".equals(defId)) {
-                    String norm = BlockInstance.normalizeDigitMask(v);
-                    JPanel maskPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
-                    javax.swing.JCheckBox[] cbs = new javax.swing.JCheckBox[4];
-                    for (int i = 0; i < 4; i++) {
-                        cbs[i] = new javax.swing.JCheckBox("D" + i, norm.charAt(i) == '1');
-                        maskPanel.add(cbs[i]);
-                    }
-                    maskPanel.putClientProperty("digitCheckboxes", cbs);
-                    addRow(p, gbc, row++, "Active Digits:", maskPanel);
-                    specificControls.put(k, maskPanel);
-                } else if (k.equals("RegisterType") && defId.startsWith("Comm.Modbus")) {
-                    boolean isWrite = defId.endsWith("Write");
-                    String[] regTypes = isWrite
-                            ? new String[]{
-                                    "MHR - Modbus Holding Register",
-                                    "MCO - Modbus Coil"
-                            }
-                            : new String[]{
-                                    "MHR - Modbus Holding Register",
-                                    "MIR - Modbus Input Register",
-                                    "MCO - Modbus Coil",
-                                    "MDI - Modbus Discrete Input"
-                            };
-                    JComboBox<String> regTypeBox = new JComboBox<>(regTypes);
-                    String match = regTypes[0];
-                    if (v != null) {
-                        String u = v.trim().toUpperCase();
-                        for (String opt : regTypes) {
-                            String prefix = opt.substring(0, 3);
-                            if (u.startsWith(prefix) || opt.equalsIgnoreCase(v.trim())) {
-                                match = opt;
-                                break;
-                            }
-                        }
-                    }
-                    regTypeBox.setSelectedItem(match);
-                    addRow(p, gbc, row++, "Register Type:", regTypeBox);
-                    specificControls.put(k, regTypeBox);
-                } else {
-                    JTextField tf = new JTextField(v, 12);
-                    addRow(p, gbc, row++, k + ":", tf);
-                    specificControls.put(k, tf);
+                    continue;
                 }
+                ParamEditor ed = ParamEditors.create(spec, v, ctx);
+                if (ed == null) continue;
+                JComponent comp = ed.component();
+                if (spec.kind() == ParamKind.ONE_WIRE_ROM && ed.control() instanceof JComboBox<?> romBox) {
+                    JButton scanBtn = new JButton("Scan");
+                    @SuppressWarnings("unchecked")
+                    JComboBox<Object> rb = (JComboBox<Object>) romBox;
+                    scanBtn.addActionListener(ev -> scanOneWireIntoCombo(rb));
+                    JPanel romPanel = new JPanel(new BorderLayout(4, 0));
+                    romPanel.add(comp, BorderLayout.CENTER);
+                    romPanel.add(scanBtn, BorderLayout.EAST);
+                    comp = romPanel;
+                }
+                addRow(p, gbc, row++, spec.label() + ":", comp);
+                specificControls.put(k, ed.control());
+                paramEditors.put(k, ed);
             }
+            ParamEditors.link(paramEditors);
+        }
+
+        if (defId.startsWith("Visual.Vars.")
+                && specificControls.get("InputType") instanceof JComboBox<?> inputBox) {
+            Runnable syncXVarControls = () -> {
+                String mode = String.valueOf(inputBox.getSelectedItem());
+                boolean isSwitch = "Switch".equalsIgnoreCase(mode);
+                boolean isSlider = "Slider".equalsIgnoreCase(mode);
+                JComponent swComp = specificControls.get("SwitchMode");
+                if (swComp != null) {
+                    swComp.setEnabled(isSwitch);
+                    swComp.setToolTipText(isSwitch ? "Toggle or Momentary push behavior" : "Only used in Switch input mode");
+                }
+                JComponent valAComp = specificControls.get("ValA");
+                if (valAComp != null) {
+                    valAComp.setEnabled(isSwitch || isSlider);
+                    valAComp.setToolTipText(isSwitch ? "Value when OFF / Released" : (isSlider ? "Slider minimum value" : "Not used in Dialog mode"));
+                }
+                JComponent valBComp = specificControls.get("ValB");
+                if (valBComp != null) {
+                    valBComp.setEnabled(isSwitch || isSlider);
+                    valBComp.setToolTipText(isSwitch ? "Value when ON / Pressed" : (isSlider ? "Slider maximum value" : "Not used in Dialog mode"));
+                }
+            };
+            syncXVarControls.run();
+            inputBox.addActionListener(ev -> syncXVarControls.run());
         }
 
         if (row == 0) {
@@ -654,7 +316,14 @@ public class ModulePropertiesDialog extends JDialog {
         return p;
     }
 
-    private void scanOneWireIntoCombo(JComboBox<String> romBox) {
+    /** Block parameters as the editors currently show them. */
+    private Map<String, String> currentParamValues() {
+        Map<String, String> m = BlockParams.valuesWithDefaults(block);
+        for (Map.Entry<String, ParamEditor> e : paramEditors.entrySet()) m.put(e.getKey(), e.getValue().value());
+        return m;
+    }
+
+    private void scanOneWireIntoCombo(JComboBox<Object> romBox) {
         int dioPin = 13;
         JComponent pinComp = specificControls.get("OneWirePin");
         if (pinComp instanceof JComboBox<?> pb && pb.getSelectedItem() != null) {
@@ -687,21 +356,6 @@ public class ModulePropertiesDialog extends JDialog {
         } catch (Exception ex) {
             JOptionPane.showMessageDialog(this, "Scan failed: " + ex.getMessage(), "1-Wire Bus Scan", JOptionPane.ERROR_MESSAGE);
         }
-    }
-
-    private String[] buildChannelOptionsForBlock(String defId) {
-        return switch (defId) {
-            case "IO.IREF" -> cz.maramat.model.TargetPinMap.irefChannels();
-            case "IO.OREF" -> cz.maramat.model.TargetPinMap.orefChannels();
-            case "IO.PWM" -> {
-                String mode = block.getCustomProperties().getOrDefault("PwmMode", "Hardware Timer");
-                yield "Software PWM".equals(mode)
-                        ? cz.maramat.model.TargetPinMap.softPwmChannels()
-                        : cz.maramat.model.TargetPinMap.hwPwmChannels();
-            }
-            case "IO.ServoPwm" -> cz.maramat.model.TargetPinMap.hwPwmChannels();
-            default -> STM32_PIN_IDS;
-        };
     }
 
     private JPanel buildMacroBoundaryPanel(boolean isMacroIn) {
@@ -818,6 +472,29 @@ public class ModulePropertiesDialog extends JDialog {
             return;
         }
 
+        Map<String, String> paramValues = currentParamValues();
+        Map<String, String> original = BlockParams.valuesWithDefaults(block);
+        Map<String, String> changedParams = new LinkedHashMap<>();
+        List<String> paramErrors = new ArrayList<>();
+        for (Map.Entry<String, ParamEditor> e : paramEditors.entrySet()) {
+            ParamEditor ed = e.getValue();
+            if (!ed.isEnabled()) continue;
+            String val = ed.value();
+            String err = BlockParams.validate(ed.spec(), val, paramValues);
+            if (err != null) {
+                paramErrors.add(ed.spec().label() + ": " + err);
+                continue;
+            }
+            String canon = BlockParams.canonical(ed.spec(), val, paramValues);
+            if (!canon.equals(BlockParams.canonical(ed.spec(), original.get(e.getKey()), original))) {
+                changedParams.put(e.getKey(), canon);
+            }
+        }
+        if (!paramErrors.isEmpty()) {
+            JOptionPane.showMessageDialog(this, String.join("\n", paramErrors), "Validation Error", JOptionPane.ERROR_MESSAGE);
+            return;
+        }
+
         if (macroPinsModel != null) {
             String err = macroPinsModel.validatePins();
             if (err != null) {
@@ -864,9 +541,11 @@ public class ModulePropertiesDialog extends JDialog {
         }
 
         // Apply specific controls
+        BlockParams.applyChanges(page, block, changedParams);
         for (Map.Entry<String, JComponent> entry : specificControls.entrySet()) {
             String key = entry.getKey();
             JComponent comp = entry.getValue();
+            if (paramEditors.containsKey(key)) continue;
             if (key.equals("InputCount") && comp instanceof JSpinner sp) {
                 int newCount = (Integer) sp.getValue();
                 block.setVariableInputCount(newCount);
@@ -912,20 +591,7 @@ public class ModulePropertiesDialog extends JDialog {
             }
         }
 
-        if ("IO.CH455G".equals(block.getDefinitionId())) {
-            String mode = block.getCustomProperties().getOrDefault("DisplayMode", "Number (Float / Int)");
-            String mask = block.getCustomProperties().getOrDefault("DigitMask", "1111");
-            block.configureCh455gPins(mode, mask);
-            int maxIns = block.getInputs().size();
-            page.getWires().removeIf(w -> w.getTargetBlockId().equals(block.getId()) && w.getTargetPinIndex() >= maxIns);
-        } else if ("Math.PID".equals(block.getDefinitionId())) {
-            String pidMode = block.getCustomProperties().getOrDefault("PidMode", "Compact");
-            block.configurePidPins(pidMode);
-            int maxIns = block.getInputs().size();
-            int maxOuts = block.getOutputs().size();
-            page.getWires().removeIf(w -> (w.getTargetBlockId().equals(block.getId()) && w.getTargetPinIndex() >= maxIns)
-                    || (w.getSourceBlockId().equals(block.getId()) && w.getSourcePinIndex() >= maxOuts));
-        } else if ("Main.System.SystemCmd".equals(block.getDefinitionId())) {
+        if ("Main.System.SystemCmd".equals(block.getDefinitionId())) {
             block.syncSystemCmdVisualPin();
         }
 

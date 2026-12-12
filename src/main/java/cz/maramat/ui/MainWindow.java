@@ -126,9 +126,9 @@ public class MainWindow extends JFrame {
     public MainWindow() {
         this.project = Project.createDefaultSampleProject();
         this.plcLogPanel = new PlcLogPanel();
-        this.scopePanel = new ScopePanel(() -> this.project);
-
         this.simEngine = new SimulationEngine(this::onSimulationTickUiUpdate);
+        this.scopePanel = new ScopePanel(() -> this.project, this.simEngine);
+
         this.simEngine.setOnStopHook(this::stopPlcWatchLoop);
         this.simEngine.addScopeListener(scopePanel::recordSample);
         this.simBridgeServer = new SimulatorBridgeServer(
@@ -271,7 +271,7 @@ public class MainWindow extends JFrame {
 
         // 3. Build Scope Dock (Docked at Bottom by Default — Pop-Outable / Undockable)
         scopeDock = new DockableSectionPanel(
-                "Scope (Oscilloscope)",
+                "Scope",
                 scopePanel,
                 () -> {
                     windowScopeItem.setSelected(false);
@@ -372,8 +372,8 @@ public class MainWindow extends JFrame {
         }
         floatingPageWindows.clear();
         simEngine.stopSimulation(project);
-        scopePanel.reset();
         this.project = newProj;
+        scopePanel.loadProject(newProj);
         this.projectOpen = true;
         undoManager.clear();
         BlockCatalog.syncMacrosFromProject(project);
@@ -664,6 +664,13 @@ public class MainWindow extends JFrame {
         });
         editMenu.add(selAllItem);
 
+        JMenuItem batchEditItem = new JMenuItem("Edit Blocks...");
+        batchEditItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_E, menuMask));
+        batchEditItem.addActionListener(e -> {
+            if (!isActivePageSt() && !isActivePageLadder()) fbdCanvas.openBatchEditor(cz.maramat.ui.dialogs.BatchEditDialog.TAB_BLOCKS);
+        });
+        editMenu.add(batchEditItem);
+
         JMenuItem findItem = new JMenuItem("Find Block / Text...");
         findItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_F, menuMask));
         findItem.addActionListener(e -> actionFind());
@@ -835,7 +842,7 @@ public class MainWindow extends JFrame {
         });
         windowMenu.add(windowLibraryItem);
 
-        windowScopeItem = new JCheckBoxMenuItem("Scope (Oscilloscope)", false);
+        windowScopeItem = new JCheckBoxMenuItem("Scope", false);
         windowScopeItem.addActionListener(e -> {
             if (!windowScopeItem.isSelected() && scopeDock.isFloating()) {
                 scopeDock.closeSection();
@@ -1199,8 +1206,20 @@ public class MainWindow extends JFrame {
             @Override
             public void onTogglePinOnScope(String pinRef) {
                 scopePanel.togglePinSelection(pinRef);
+                if (scopePanel.isPinSelected(pinRef)) showScopeDock();
+            }
+
+            @Override
+            public void onBlockRenamed(String oldName, String newName) {
+                scopePanel.renameBlockRefs(oldName, newName);
             }
         };
+    }
+
+    private void showScopeDock() {
+        if (windowScopeItem == null || windowScopeItem.isSelected()) return;
+        windowScopeItem.setSelected(true);
+        updateBottomDockLayout();
     }
 
     private void performUndo(int count) {

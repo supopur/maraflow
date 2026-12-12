@@ -20,4 +20,4 @@ You can test FBD, LD, and ST logic locally on your workstation before connecting
 - **Thick `BOOL` wires** indicate an active (`1` / `TRUE`) signal.
 - **Output value boxes** `(1)`, `(42)` appear on the right side of every block output pin.
 - **Visual buttons** become clickable in live mode to simulate physical pushbuttons.
-- **Oscilloscope (Scope)**: right-click any pin and toggle Scope recording to plot values over scan cycles.
+- **Scope**: right-click any pin and choose **Add to Scope** to record it over time. See [Scope](help:editor/scope).

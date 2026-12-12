@@ -14,6 +14,8 @@ The FBD canvas uses a strict integer grid. Every block, pin, and orthogonal wire
 - **Add block**: drag a leaf entry from the left Library tree and drop it onto the canvas.
 - **Edit properties**: double-click a block to configure its Name, Thread ID, Order, Header Color, Description, and hardware channels.
 - **Compile-time constant `(=x)`**: unconnected input pins show a white constant box. Double-click the input pin to edit the constant inline.
+- **Move a selection**: wires between selected blocks keep their route and move with them.
+- **Overlapping items**: a click picks what is drawn on top. An unfilled shape is picked on its outline only, so a click inside a frame reaches the blocks or starts a marquee. `Alt+Click` selects the next item below, and the right-click menu lists every item under the cursor in **Select Underlying**.
 
 ## Wires, Buses, and Hidden Flags
 

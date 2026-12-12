@@ -684,12 +684,13 @@ public class SimulationEngine {
                 simTimeSeconds += wallDeltaMs / 1000.0;
             }
 
+            for (ScopeSampleListener l : scopeListeners) {
+                l.onScanCompleted(project, simTimeSeconds);
+            }
+
             long nowMs = System.currentTimeMillis();
             if (nowMs - lastUiRepaintMs >= 33) {
                 lastUiRepaintMs = nowMs;
-                for (ScopeSampleListener l : scopeListeners) {
-                    l.onScanCompleted(project, simTimeSeconds);
-                }
                 requestUiRepaint();
             }
         }

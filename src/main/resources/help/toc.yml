@@ -30,6 +30,8 @@
   items:
     - editor/fbd-canvas
     - editor/pages-and-macros
+    - editor/batch-edit
+    - editor/scope
     - editor/shortcuts
 
 - section: st

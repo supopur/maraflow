@@ -15,3 +15,6 @@ see: [editor/fbd-canvas]
 | `Ctrl+Z` / `Cmd+Z` | Undo (up to 50 steps) |
 | `Ctrl+Y` / `Cmd+Shift+Z` | Redo |
 | `Delete` / `Backspace` | Delete selected block(s), wire(s), or graphic element(s) |
+| `Ctrl+E` / `Cmd+E` | Edit selected blocks in a table |
+| `Esc` | Clear the canvas selection |
+| `Alt+Click` / `Option+Click` | Select the next item under the cursor when items overlap |

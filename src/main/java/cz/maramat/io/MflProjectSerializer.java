@@ -17,6 +17,7 @@ import cz.maramat.model.PinInstance;
 import cz.maramat.model.Project;
 import cz.maramat.model.StVariable;
 import cz.maramat.model.MqttConfig;
+import cz.maramat.model.ScopeConfig;
 import cz.maramat.model.UnitConfig;
 import cz.maramat.model.Wire;
 
@@ -96,6 +97,8 @@ public final class MflProjectSerializer {
             props.setProperty(qp + "deadband", Double.toString(e.getDeadband()));
             props.setProperty(qp + "decimals", Integer.toString(e.getDecimals()));
         }
+
+        saveScopeConfig(props, project.getScopeConfig());
 
         EStopConfig ecfg = project.getEStopConfig();
         props.setProperty("project.estop.enabled", Boolean.toString(ecfg.isEnabled()));
@@ -280,6 +283,80 @@ public final class MflProjectSerializer {
         project.setDirty(false);
     }
 
+    private static void saveScopeConfig(Properties props, ScopeConfig sc) {
+        String sp = "project.scope.";
+        props.setProperty(sp + "window", Double.toString(sc.getWindowSeconds()));
+        props.setProperty(sp + "trigger.mode", sc.getTriggerMode().name());
+        props.setProperty(sp + "trigger.edge", sc.getTriggerEdge().name());
+        props.setProperty(sp + "trigger.ref", sc.getTriggerRef());
+        props.setProperty(sp + "trigger.level", Double.toString(sc.getTriggerLevel()));
+        props.setProperty(sp + "trigger.position", Double.toString(sc.getTriggerPosition()));
+        for (int i = 0; i < ScopeConfig.MAX_PANES; i++) {
+            ScopeConfig.PaneScale ps = sc.getPaneScale(i);
+            props.setProperty(sp + "pane." + i + ".auto", Boolean.toString(ps.isAuto()));
+            props.setProperty(sp + "pane." + i + ".min", Double.toString(ps.getMin()));
+            props.setProperty(sp + "pane." + i + ".max", Double.toString(ps.getMax()));
+        }
+        props.setProperty(sp + "channelCount", Integer.toString(sc.getChannels().size()));
+        for (int i = 0; i < sc.getChannels().size(); i++) {
+            ScopeConfig.Channel c = sc.getChannels().get(i);
+            String cp = sp + "channel." + i + ".";
+            props.setProperty(cp + "ref", c.getRef());
+            props.setProperty(cp + "color", String.format("%06X", c.getRgb()));
+            props.setProperty(cp + "visible", Boolean.toString(c.isVisible()));
+            props.setProperty(cp + "pane", Integer.toString(c.getPane()));
+        }
+    }
+
+    private static void loadScopeConfig(Properties props, ScopeConfig sc) {
+        String sp = "project.scope.";
+        try {
+            sc.setWindowSeconds(Double.parseDouble(props.getProperty(sp + "window", "10")));
+            sc.setTriggerLevel(Double.parseDouble(props.getProperty(sp + "trigger.level", "0.5")));
+            sc.setTriggerPosition(Double.parseDouble(props.getProperty(sp + "trigger.position", "0.2")));
+        } catch (NumberFormatException ignored) {}
+        try {
+            sc.setTriggerMode(ScopeConfig.TriggerMode.valueOf(props.getProperty(sp + "trigger.mode", "OFF")));
+        } catch (IllegalArgumentException ignored) {}
+        try {
+            sc.setTriggerEdge(ScopeConfig.TriggerEdge.valueOf(props.getProperty(sp + "trigger.edge", "RISING")));
+        } catch (IllegalArgumentException ignored) {}
+        sc.setTriggerRef(props.getProperty(sp + "trigger.ref", ""));
+        for (int i = 0; i < ScopeConfig.MAX_PANES; i++) {
+            ScopeConfig.PaneScale ps = sc.getPaneScale(i);
+            ps.setAuto(Boolean.parseBoolean(props.getProperty(sp + "pane." + i + ".auto", "true")));
+            try {
+                ps.setRange(Double.parseDouble(props.getProperty(sp + "pane." + i + ".min", "0")),
+                        Double.parseDouble(props.getProperty(sp + "pane." + i + ".max", "10")));
+            } catch (NumberFormatException ignored) {}
+        }
+        sc.getChannels().clear();
+        int count;
+        try {
+            count = Integer.parseInt(props.getProperty(sp + "channelCount", "0"));
+        } catch (NumberFormatException e) {
+            count = 0;
+        }
+        for (int i = 0; i < Math.min(count, ScopeConfig.MAX_CHANNELS); i++) {
+            String cp = sp + "channel." + i + ".";
+            String ref = props.getProperty(cp + "ref", "").trim();
+            if (ref.isEmpty() || sc.findChannel(ref) != null) continue;
+            int rgb;
+            int pane;
+            try {
+                rgb = Integer.parseInt(props.getProperty(cp + "color", "0055CC"), 16);
+                pane = Integer.parseInt(props.getProperty(cp + "pane", "0"));
+            } catch (NumberFormatException e) {
+                rgb = 0x0055CC;
+                pane = 0;
+            }
+            ScopeConfig.Channel c = new ScopeConfig.Channel(ref, rgb & 0xFFFFFF, 0);
+            c.setPane(pane);
+            c.setVisible(Boolean.parseBoolean(props.getProperty(cp + "visible", "true")));
+            sc.getChannels().add(c);
+        }
+    }
+
     private static void saveLadderElement(Properties props, String ep, LadderElement el) {
         props.setProperty(ep + "id", el.getId());
         props.setProperty(ep + "kind", el.getKind().name());
@@ -425,6 +502,8 @@ public final class MflProjectSerializer {
                         Integer.parseInt(props.getProperty(qp + "decimals", "2"))));
             }
         } catch (NumberFormatException ignored) {}
+
+        loadScopeConfig(props, project.getScopeConfig());
 
         EStopConfig ecfg = project.getEStopConfig();
         ecfg.setEnabled(Boolean.parseBoolean(props.getProperty("project.estop.enabled", "false")));

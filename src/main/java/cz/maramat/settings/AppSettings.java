@@ -53,7 +53,7 @@ public final class AppSettings {
 
     // Simulation & Scope
     private int defaultThreadId = 2;
-    private int scopeMaxSamples = 300;
+    private int scopeHistorySamples = 200_000;
 
     // Communication Defaults & Remembered Inputs
     private String defaultCommMethod = "USB (CDC)";
@@ -327,12 +327,13 @@ public final class AppSettings {
         this.defaultThreadId = Math.clamp(defaultThreadId, 1, 5);
     }
 
-    public int getScopeMaxSamples() {
-        return scopeMaxSamples;
+    /** Samples kept per scope channel (shared timebase ring buffer). */
+    public int getScopeHistorySamples() {
+        return scopeHistorySamples;
     }
 
-    public void setScopeMaxSamples(int scopeMaxSamples) {
-        this.scopeMaxSamples = Math.clamp(scopeMaxSamples, 60, 2000);
+    public void setScopeHistorySamples(int scopeHistorySamples) {
+        this.scopeHistorySamples = Math.clamp(scopeHistorySamples, 1_000, 2_000_000);
     }
 
     public String getDefaultCommMethod() {
@@ -526,7 +527,7 @@ public final class AppSettings {
                 defaultSortMode = OrderSortMode.valueOf(props.getProperty("defaultSortMode", defaultSortMode.name()).trim());
             } catch (IllegalArgumentException ignored) {}
             defaultThreadId = Math.clamp(parseInt(props.getProperty("defaultThreadId"), defaultThreadId), 1, 5);
-            scopeMaxSamples = Math.clamp(parseInt(props.getProperty("scopeMaxSamples"), scopeMaxSamples), 50, 5000);
+            scopeHistorySamples = Math.clamp(parseInt(props.getProperty("scopeHistorySamples"), scopeHistorySamples), 1_000, 2_000_000);
             stIntelliSenseEnabled = Boolean.parseBoolean(props.getProperty("stIntelliSenseEnabled", String.valueOf(stIntelliSenseEnabled)));
             stAutoPopup = Boolean.parseBoolean(props.getProperty("stAutoPopup", String.valueOf(stAutoPopup)));
             stPopupDelayMs = Math.clamp(parseInt(props.getProperty("stPopupDelayMs"), stPopupDelayMs), 0, 2000);
@@ -574,7 +575,7 @@ public final class AppSettings {
         props.setProperty("defaultHeaderColor", defaultHeaderColor.name());
         props.setProperty("defaultSortMode", defaultSortMode.name());
         props.setProperty("defaultThreadId", String.valueOf(defaultThreadId));
-        props.setProperty("scopeMaxSamples", String.valueOf(scopeMaxSamples));
+        props.setProperty("scopeHistorySamples", String.valueOf(scopeHistorySamples));
         props.setProperty("defaultCommMethod", defaultCommMethod);
         props.setProperty("rtcDefaultAction", rtcDefaultAction);
         props.setProperty("defaultBaudRate", defaultBaudRate);

@@ -24,6 +24,7 @@ public class Project {
     private IecLanguage primaryLanguage = IecLanguage.FBD;
     private final EStopConfig eStopConfig = new EStopConfig();
     private final UnitConfig unitConfig = new UnitConfig();
+    private final ScopeConfig scopeConfig = new ScopeConfig();
     private final List<Page> pages = new CopyOnWriteArrayList<>();
     private final Map<String, DataType> symbolicTags = new LinkedHashMap<>();
     private final Map<String, String> symbolicTagDescriptions = new LinkedHashMap<>();
@@ -453,6 +454,10 @@ public class Project {
 
     public UnitConfig getUnitConfig() {
         return unitConfig;
+    }
+
+    public ScopeConfig getScopeConfig() {
+        return scopeConfig;
     }
 
     public List<Page> getPages() {

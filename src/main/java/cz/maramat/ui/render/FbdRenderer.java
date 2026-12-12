@@ -327,6 +327,57 @@ public final class FbdRenderer {
         return pts;
     }
 
+    /**
+     * True when the pixel lies on what is actually drawn: the stroke of an outline shape, the inside
+     * of a filled one, the box of text and buttons. {@code tol} widens the stroke for easier picking.
+     */
+    public static boolean hitsGraphic(GraphicElement elem, int g, int px, int py, int tol) {
+        return graphicTouches(elem, g, new Rectangle(px, py, 1, 1), tol);
+    }
+
+    /** Like {@link #hitsGraphic} for a rectangle, used by marquee selection. */
+    public static boolean graphicTouches(GraphicElement elem, int g, Rectangle area, int tol) {
+        Rectangle b = getGraphicPixelBounds(elem, g);
+        GraphicElement.Kind k = elem.getKind();
+        if (k == GraphicElement.Kind.TEXT || k == GraphicElement.Kind.VISUAL_BUTTON) {
+            return new Rectangle(b.x - tol, b.y - tol, b.width + 2 * tol, b.height + 2 * tol).intersects(area);
+        }
+        java.awt.Shape shape = switch (k) {
+            case LINE -> new Line2D.Double(elem.getGridX() * g, elem.getGridY() * g,
+                    (elem.getGridX() + elem.getGridW()) * g, (elem.getGridY() + elem.getGridH()) * g);
+            case ROUNDED_RECTANGLE -> new java.awt.geom.RoundRectangle2D.Double(b.x, b.y, b.width, b.height, Math.max(4, g), Math.max(4, g));
+            case TRIANGLE -> ngonShape(b, 3);
+            case PENTAGON -> ngonShape(b, 5);
+            case HEXAGON -> ngonShape(b, 6);
+            case OCTAGON -> ngonShape(b, 8);
+            case CUSTOM_NGON -> ngonShape(b, Math.max(3, elem.getNgonSides()));
+            case CIRCLE -> {
+                int d = Math.min(b.width, b.height);
+                yield new java.awt.geom.Ellipse2D.Double(b.x, b.y, d, d);
+            }
+            case ELLIPSE -> new java.awt.geom.Ellipse2D.Double(b.x, b.y, b.width, b.height);
+            case ARC -> new Arc2D.Double(b.x, b.y, b.width, b.height, 20, 220, Arc2D.OPEN);
+            case SECTOR -> new Arc2D.Double(b.x, b.y, b.width, b.height, 30, 240, Arc2D.PIE);
+            default -> b;
+        };
+        boolean filled = elem.isFilled()
+                || (elem.isIndicatorEnabled() && elem.getIndicatorPin() != null && !elem.getIndicatorPin().isBlank());
+        if (filled && k != GraphicElement.Kind.LINE && k != GraphicElement.Kind.ARC && shape.intersects(area)) return true;
+        float w = Math.max(1f, elem.getStrokeWidth()) + 2f * tol;
+        return new BasicStroke(w).createStrokedShape(shape).intersects(area);
+    }
+
+    private static Polygon ngonShape(Rectangle b, int sides) {
+        Polygon p = new Polygon();
+        double cx = b.x + b.width / 2.0;
+        double cy = b.y + b.height / 2.0;
+        for (int i = 0; i < sides; i++) {
+            double ang = -Math.PI / 2 + (2 * Math.PI * i) / sides;
+            p.addPoint((int) Math.round(cx + b.width / 2.0 * Math.cos(ang)), (int) Math.round(cy + b.height / 2.0 * Math.sin(ang)));
+        }
+        return p;
+    }
+
     private static void drawNgon(Graphics2D g2, GraphicElement elem, int rx, int ry, int rw, int rh, int sides, boolean shouldFill, Color fillCol) {
         int[] xs = new int[sides];
         int[] ys = new int[sides];

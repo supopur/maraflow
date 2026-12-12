@@ -20,4 +20,4 @@ Logiku v FBD, LD i ST můžete otestovat lokálně na počítači ještě před 
 - **Silné vodiče `BOOL`** označují aktivní signál (`1` / `TRUE`).
 - **Výstupní boxy** `(1)`, `(42)` se zobrazují vpravo u každého výstupního pinu bloku.
 - **Vizuální tlačítka** lze v živém režimu mačkat myší jako fyzická tlačítka.
-- **Osciloskop (Scope)**: klikněte pravým tlačítkem na libovolný pin a zapněte záznam průběhu v čase.
+- **Osciloskop**: pravým tlačítkem na pin a **Add to Scope** zaznamená jeho průběh v čase. Viz [Osciloskop](help:editor/scope).

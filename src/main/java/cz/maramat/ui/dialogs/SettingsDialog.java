@@ -364,11 +364,11 @@ public class SettingsDialog extends JDialog {
         JPanel p = new JPanel(new GridBagLayout());
         GridBagConstraints gbc = createGbc();
 
-        scopeSamplesSpinner = new JSpinner(new SpinnerNumberModel(settings.getScopeMaxSamples(), 60, 2000, 60));
+        scopeSamplesSpinner = new JSpinner(new SpinnerNumberModel(settings.getScopeHistorySamples(), 1_000, 2_000_000, 10_000));
 
         int r = 0;
         gbc.gridx = 0; gbc.gridy = r; gbc.weightx = 0.0;
-        p.add(new JLabel("Scope Sample Buffer Depth:"), gbc);
+        p.add(new JLabel("Scope History, Samples per Channel:"), gbc);
         gbc.gridx = 1; gbc.weightx = 1.0;
         p.add(scopeSamplesSpinner, gbc);
         r++;
@@ -451,7 +451,7 @@ public class SettingsDialog extends JDialog {
         OrderSortMode defSort = (OrderSortMode) defaultSortModeCombo.getSelectedItem();
         if (defSort != null) settings.setDefaultSortMode(defSort);
 
-        settings.setScopeMaxSamples((Integer) scopeSamplesSpinner.getValue());
+        settings.setScopeHistorySamples((Integer) scopeSamplesSpinner.getValue());
         settings.setDefaultCommMethod((String) defaultCommMethodCombo.getSelectedItem());
         settings.setDefaultBaudRate((String) defaultBaudCombo.getSelectedItem());
         settings.setDefaultSerialPort(defaultPortField.getText().trim());
