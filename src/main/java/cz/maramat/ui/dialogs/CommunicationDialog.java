@@ -3,6 +3,7 @@ package cz.maramat.ui.dialogs;
 import cz.maramat.comm.MaraProtClient;
 import cz.maramat.comm.MaraTransport;
 import cz.maramat.compiler.BytecodeCompiler;
+import cz.maramat.update.FirmwareCheck;
 import cz.maramat.compiler.MflwEmitter;
 import cz.maramat.compiler.SlotMapFile;
 import java.io.IOException;
@@ -178,19 +179,24 @@ public class CommunicationDialog extends JDialog {
                 client.setRtcUnixSec(epochSec);
                 client.close();
             } else if (mode == Mode.UNIT_CONFIG) {
-                client.getInfo();
+                var info = client.getInfo();
                 checkAndPromptRtcDrift(client, parentForDialogs);
+                FirmwareCheck.checkOnConnect(info, parentForDialogs);
                 client.readUnitConfig(project.getUnitConfig());
                 try { client.readModbusMap(project.getUnitConfig()); } catch (Exception ignored) {}
                 readMqttQuietly(client);
                 this.connectedClient = client;
             } else {
-                client.getInfo();
+                var info = client.getInfo();
                 checkAndPromptRtcDrift(client, parentForDialogs);
+                FirmwareCheck.checkOnConnect(info, parentForDialogs);
                 this.compiledProgram = BytecodeCompiler.compileProgram(project);
                 this.connectedClient = client;
             }
             connectionSucceeded = true;
+        } catch (FirmwareCheck.UpdateRequested req) {
+            try { client.close(); } catch (Exception ignored) {}
+            FirmwareCheck.openFlasher(parentForDialogs instanceof Frame f ? f : null, req);
         } catch (Exception ex) {
             try { client.close(); } catch (Exception ignored) {}
             int choice = JOptionPane.showConfirmDialog(
@@ -404,20 +410,26 @@ public class CommunicationDialog extends JDialog {
                 client.setRtcUnixSec(epochSec);
                 client.close();
             } else if (mode == Mode.UNIT_CONFIG) {
-                client.getInfo();
+                var info = client.getInfo();
                 checkAndPromptRtcDrift(client, this);
+                FirmwareCheck.checkOnConnect(info, this);
                 client.readUnitConfig(project.getUnitConfig());
                 try { client.readModbusMap(project.getUnitConfig()); } catch (Exception ignored) {}
                 readMqttQuietly(client);
                 this.connectedClient = client;
             } else {
-                client.getInfo();
+                var info = client.getInfo();
                 checkAndPromptRtcDrift(client, this);
+                FirmwareCheck.checkOnConnect(info, this);
                 this.compiledProgram = BytecodeCompiler.compileProgram(project);
                 this.connectedClient = client;
             }
             connectionSucceeded = true;
             dispose();
+        } catch (FirmwareCheck.UpdateRequested req) {
+            try { client.close(); } catch (Exception ignored) {}
+            dispose();
+            FirmwareCheck.openFlasher(getOwner() instanceof Frame f ? f : null, req);
         } catch (Exception ex) {
             try { client.close(); } catch (Exception ignored) {}
             JOptionPane.showMessageDialog(
@@ -552,8 +564,9 @@ public class CommunicationDialog extends JDialog {
                 client.connect();
                 client.authenticate(password);
                 SwingUtilities.invokeLater(() -> statusLbl.setText("Uploading bytecode (" + image.length + " B)..."));
-                client.getInfo();
+                var info = client.getInfo();
                 checkAndPromptRtcDrift(client, progressDlg);
+                FirmwareCheck.checkOnConnect(info, progressDlg);
                 client.uploadImage(image, true, pct -> {
                     int sent = (int) ((pct / 100.0) * image.length);
                     publish(new int[]{pct, sent});
@@ -600,6 +613,11 @@ public class CommunicationDialog extends JDialog {
                 } catch (Exception ex) {
                     try { client.close(); } catch (Exception ignored) {}
                     Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+                    if (cause instanceof FirmwareCheck.UpdateRequested req) {
+                        dispose();
+                        FirmwareCheck.openFlasher(effectiveOwner instanceof Frame f ? f : null, req);
+                        return;
+                    }
                     JOptionPane.showMessageDialog(
                             effectiveOwner,
                             "MaraProt upload failed:\n" + cause.getMessage(),

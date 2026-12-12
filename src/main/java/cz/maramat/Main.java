@@ -23,6 +23,7 @@ public class Main {
             MainWindow window = new MainWindow();
             window.setVisible(true);
             window.reopenLastProjectIfWanted();
+            window.startUpdateChecks();
         });
     }
 }

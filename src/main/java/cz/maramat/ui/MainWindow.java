@@ -94,6 +94,7 @@ public class MainWindow extends JFrame {
     private EditorToolbar.ToolbarListener toolbarListener;
     private final SimulationEngine simEngine;
     private final SimulatorBridgeServer simBridgeServer;
+    private final cz.maramat.update.SoftwareUpdate softwareUpdate;
 
     private final CardLayout rootCardLayout = new CardLayout();
     private final JPanel rootCardPanel = new JPanel(rootCardLayout);
@@ -161,6 +162,15 @@ public class MainWindow extends JFrame {
     private final List<FloatingPageWindow> floatingPageWindows = new ArrayList<>();
 
     public MainWindow() {
+        cz.maramat.update.UpdateClient updates = cz.maramat.update.UpdateClient.forApp(
+                "MaraFlow", cz.maramat.settings.OsPaths.getConfigDir("MaraFlow"));
+        cz.maramat.update.FirmwareCheck.init(updates);
+        this.softwareUpdate = new cz.maramat.update.SoftwareUpdate(updates, "maraflow", "MaraFlow",
+                new cz.maramat.update.SoftwareUpdate.Host() {
+                    @Override public java.awt.Window window() { return MainWindow.this; }
+                    @Override public boolean prepareExit() { return confirmExitApplication(); }
+                    @Override public void exitNow() { exitApplication(); }
+                });
         this.project = Project.createDefaultSampleProject();
         this.plcLogPanel = new PlcLogPanel();
         this.problemsPanel = new cz.maramat.ui.panels.ProblemsPanel(this::navigateToProblem);
@@ -1092,6 +1102,16 @@ public class MainWindow extends JFrame {
         }));
         helpMenu.add(contentsItem);
         helpMenu.addSeparator();
+        JMenuItem updateItem = new JMenuItem("Check for Updates...");
+        updateItem.addActionListener(e -> softwareUpdate.checkNow());
+        helpMenu.add(updateItem);
+        javax.swing.JCheckBoxMenuItem autoUpdateItem = new javax.swing.JCheckBoxMenuItem("Check for Updates Automatically");
+        autoUpdateItem.setToolTipText("Looks for new MaraFlow and PLC firmware versions at start-up and when connecting to a PLC");
+        autoUpdateItem.setSelected(softwareUpdate.client() != null && softwareUpdate.client().isAutoCheck());
+        autoUpdateItem.setEnabled(softwareUpdate.client() != null);
+        autoUpdateItem.addActionListener(e -> softwareUpdate.client().setAutoCheck(autoUpdateItem.isSelected()));
+        helpMenu.add(autoUpdateItem);
+        helpMenu.addSeparator();
         JMenuItem aboutItem = new JMenuItem("About Maraflow");
         aboutItem.addActionListener(e -> showAbout());
         if (!macAppMenu()) helpMenu.add(aboutItem);
@@ -1615,6 +1635,16 @@ public class MainWindow extends JFrame {
     }
 
     private void attemptExitApplication() {
+        if (confirmExitApplication()) exitApplication();
+    }
+
+    /** Looks for a newer MaraFlow and fetches the manifest the firmware check on connect uses. */
+    public void startUpdateChecks() {
+        softwareUpdate.checkOnStartup();
+    }
+
+    /** Asks to save unsaved changes; false when the user cancelled. */
+    private boolean confirmExitApplication() {
         if (projectOpen && project != null && project.isDirty()) {
             Object[] options = {"Save", "Exit", "Cancel"};
             int choice = JOptionPane.showOptionDialog(
@@ -1628,13 +1658,14 @@ public class MainWindow extends JFrame {
                     options[0]
             );
             if (choice == 0) {
-                if (!actionSaveProject(false)) {
-                    return;
-                }
-            } else if (choice != 1) {
-                return;
+                return actionSaveProject(false);
             }
+            return choice == 1;
         }
+        return true;
+    }
+
+    private void exitApplication() {
         if (simBridgeServer != null) {
             simBridgeServer.stop();
         }

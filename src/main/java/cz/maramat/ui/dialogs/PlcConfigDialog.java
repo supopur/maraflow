@@ -1070,7 +1070,7 @@ public class PlcConfigDialog extends JDialog {
                 String rtcStr = java.time.Instant.ofEpochSecond(rtcSec).toString();
                 diagLabel.setText("<html>"
                         + "<b>Model:</b> " + info.modelName() + "<br>"
-                        + "<b>Firmware:</b> 0x" + String.format("%08X", info.fwVersion()) + "<br>"
+                        + "<b>Firmware:</b> " + cz.maramat.update.UpdateManifest.firmwareVersionString(info.fwVersion()) + "<br>"
                         + "<b>VM State:</b> " + stateName + " (E-Stop: " + (st.estopActive() ? "ACTIVE" : "OK") + ")<br>"
                         + "<b>Scan Count:</b> " + st.scanCount() + "<br>"
                         + "<b>Last Fault:</b> code=" + st.lastFaultCode() + ", PC=0x" + String.format("%04X", st.lastFaultPc()) + "<br>"

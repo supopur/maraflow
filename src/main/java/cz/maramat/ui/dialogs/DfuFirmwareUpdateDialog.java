@@ -4,6 +4,8 @@ import cz.maramat.comm.MaraProtClient;
 import cz.maramat.comm.MaraTransport;
 import cz.maramat.ui.AppFonts;
 import cz.maramat.ui.icons.VectorIcons;
+import cz.maramat.update.UpdateClient;
+import cz.maramat.update.UpdateManifest;
 
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
@@ -40,6 +42,8 @@ import java.util.function.Consumer;
 
 public class DfuFirmwareUpdateDialog extends JDialog {
 
+    private static final String CONFIGURED_CONNECTION = "Configured connection (Communication Settings)";
+
     private final Consumer<String> logSink;
     private JComboBox<String> portBox;
     private JPasswordField passwordField;
@@ -47,10 +51,26 @@ public class DfuFirmwareUpdateDialog extends JDialog {
     private JTextArea outputArea;
     private JButton enterDfuBtn;
     private JButton flashBtn;
+    private final Path verifiedFile;
+    private final UpdateManifest.Artifact verifiedArtifact;
+    private final String verifiedNote;
 
     public DfuFirmwareUpdateDialog(Frame owner, Consumer<String> logSink) {
+        this(owner, logSink, null, null, null);
+    }
+
+    /**
+     * Opened by the firmware update check with an image already verified against the signed manifest.
+     * Step 1 then goes over the connection configured in Communication Settings (also Ethernet), since a PLC
+     * in Ethernet mode has no USB serial port; the flash itself is always USB DFU.
+     */
+    public DfuFirmwareUpdateDialog(Frame owner, Consumer<String> logSink, Path verifiedFile,
+                                   UpdateManifest.Artifact verifiedArtifact, String verifiedNote) {
         super(owner, "Duino - S Firmware Update (USB DFU)", true);
         this.logSink = logSink;
+        this.verifiedFile = verifiedFile;
+        this.verifiedArtifact = verifiedArtifact;
+        this.verifiedNote = verifiedNote;
         buildUi();
         pack();
         setMinimumSize(new Dimension(AppFonts.scaled(600), AppFonts.scaled(420)));
@@ -70,6 +90,10 @@ public class DfuFirmwareUpdateDialog extends JDialog {
         List<String> ports = MaraTransport.listSerialPorts();
         portBox = new JComboBox<>(ports.isEmpty() ? new String[]{"/dev/cu.usbmodem1", "COM3"} : ports.toArray(new String[0]));
         portBox.setEditable(true);
+        if (verifiedFile != null) {
+            portBox.insertItemAt(CONFIGURED_CONNECTION, 0);
+            portBox.setSelectedIndex(0);
+        }
 
         gbc.gridx = 0; gbc.gridy = 0; gbc.weightx = 0;
         top.add(new JLabel("PLC USB Port:"), gbc);
@@ -81,13 +105,13 @@ public class DfuFirmwareUpdateDialog extends JDialog {
         gbc.gridx = 2; gbc.weightx = 0;
         top.add(enterDfuBtn, gbc);
 
-        fwFileField = new JTextField(findDefaultFirmwarePath(), 28);
+        fwFileField = new JTextField(verifiedFile != null ? verifiedFile.toString() : findDefaultFirmwarePath(), 28);
         JButton browseBtn = new JButton("Browse...");
         browseBtn.addActionListener(e -> actionBrowseFile());
 
         gbc.gridx = 0; gbc.gridy = 1; gbc.weightx = 0;
         top.add(new JLabel("Access Password:"), gbc);
-        passwordField = new JPasswordField("admin", 16);
+        passwordField = new JPasswordField(verifiedFile != null ? CommunicationDialog.getConfiguredPassword() : "admin", 16);
         gbc.gridx = 1; gbc.weightx = 1.0;
         top.add(passwordField, gbc);
 
@@ -103,6 +127,10 @@ public class DfuFirmwareUpdateDialog extends JDialog {
         outputArea = new JTextArea(12, 55);
         outputArea.setEditable(false);
         outputArea.setFont(new Font(Font.MONOSPACED, Font.PLAIN, AppFonts.scaled(12)));
+        if (verifiedNote != null) {
+            appendLine(verifiedNote);
+            appendLine("Connect the PLC to this PC by USB, then use Step 1 and Step 2.");
+        }
         appendLine("Ready. Use Step 1 to reboot Duino - S into STM32 ROM DFU (0483:df11), or connect BOOT0=1, then click Flash.");
         String tool = detectDfuTool();
         appendLine(tool != null ? "Detected DFU tool: " + tool : "Warning: Neither dfu-util nor STM32_Programmer_CLI found in PATH.");
@@ -124,10 +152,15 @@ public class DfuFirmwareUpdateDialog extends JDialog {
         String port = String.valueOf(portBox.getSelectedItem()).trim();
         if (port.isEmpty()) return;
         String password = new String(passwordField.getPassword());
+        boolean configured = CONFIGURED_CONNECTION.equals(port);
         enterDfuBtn.setEnabled(false);
         appendLine("Sending ROM DFU reboot command to " + port + "...");
         Thread.ofVirtual().start(() -> {
-            try (MaraProtClient client = new MaraProtClient(new MaraTransport.SerialCdcTransport(port, 115200), 0)) {
+            MaraTransport transport = configured
+                    ? CommunicationDialog.createConfiguredTransport()
+                    : new MaraTransport.SerialCdcTransport(port, 115200);
+            int station = configured ? CommunicationDialog.getConfiguredStationId() : 0;
+            try (MaraProtClient client = new MaraProtClient(transport, station)) {
                 client.connect();
                 client.authenticate(password);
                 client.enterRomDfu();
@@ -157,6 +190,18 @@ public class DfuFirmwareUpdateDialog extends JDialog {
         if (fwPath.isEmpty() || !Files.isRegularFile(Path.of(fwPath))) {
             JOptionPane.showMessageDialog(this, "Select a valid firmware file (.bin, .hex, or .elf).", "Firmware Update", JOptionPane.WARNING_MESSAGE);
             return;
+        }
+        if (verifiedFile != null && Path.of(fwPath).equals(verifiedFile)) {
+            try {
+                if (!UpdateClient.verifyFile(verifiedFile, verifiedArtifact)) {
+                    JOptionPane.showMessageDialog(this, "The downloaded firmware changed on disk; it will not be flashed.\nRun the update check again.",
+                            "Firmware Update", JOptionPane.ERROR_MESSAGE);
+                    return;
+                }
+            } catch (java.io.IOException ex) {
+                JOptionPane.showMessageDialog(this, "Cannot read the firmware: " + ex.getMessage(), "Firmware Update", JOptionPane.ERROR_MESSAGE);
+                return;
+            }
         }
         String tool = detectDfuTool();
         if (tool == null) {

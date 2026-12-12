@@ -30,6 +30,12 @@ InstallDirRegKey HKLM "Software\${VENDOR}\${APP_NAME}" "InstallDir"
 RequestExecutionLevel admin
 
 !include "MUI2.nsh"
+!include "LogicLib.nsh"
+!include "FileFunc.nsh"
+!include "Sections.nsh"
+
+; Set by /UPDATE: the app started this installer itself (Help > Check for Updates), together with /S.
+Var IsUpdate
 
 !define MUI_ABORTWARNING
 !define MUI_ICON "${ICON_FILE}"
@@ -50,6 +56,12 @@ RequestExecutionLevel admin
 
 Section "${APP_NAME} (required)" SecCore
   SectionIn RO
+  Call WaitForAppExit
+  ; Replace the whole jpackage image, so files a newer version no longer ships do not linger.
+  ${If} ${FileExists} "$INSTDIR\${APP_NAME}.exe"
+    RMDir /r "$INSTDIR\app"
+    RMDir /r "$INSTDIR\runtime"
+  ${EndIf}
   SetOutPath "$INSTDIR"
   File /r "${SOURCE_DIR}\*.*"
 
@@ -79,6 +91,45 @@ SectionEnd
   !insertmacro MUI_DESCRIPTION_TEXT ${SecCore} "Install ${APP_NAME} application and minimal embedded runtime."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecDesktop} "Create a shortcut on the Desktop."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
+
+Function .onInit
+  ${GetParameters} $R0
+  ClearErrors
+  ${GetOptions} $R0 "/UPDATE" $R1
+  ${IfNot} ${Errors}
+    StrCpy $IsUpdate 1
+    ; an update keeps the user's choice: the desktop shortcut is only renewed if it is there
+    ${IfNot} ${FileExists} "$DESKTOP\${APP_NAME}.lnk"
+      !insertmacro UnselectSection ${SecDesktop}
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+
+; The app exits right after starting an update; its .exe stays locked until the process is gone.
+Function WaitForAppExit
+  StrCpy $R2 0
+  ${DoWhile} ${FileExists} "$INSTDIR\${APP_NAME}.exe"
+    ClearErrors
+    FileOpen $R3 "$INSTDIR\${APP_NAME}.exe" a
+    ${IfNot} ${Errors}
+      FileClose $R3
+      ${Break}
+    ${EndIf}
+    IntOp $R2 $R2 + 1
+    ${If} $R2 > 120
+      MessageBox MB_OK|MB_ICONSTOP "${APP_NAME} is still running. Close it and run the installer again." /SD IDOK
+      Abort
+    ${EndIf}
+    Sleep 500
+  ${Loop}
+FunctionEnd
+
+Function .onInstSuccess
+  ${If} $IsUpdate == 1
+    ; started through Explorer so the app runs as the signed-in user, not with the installer's admin rights
+    Exec '"$WINDIR\explorer.exe" "$INSTDIR\${APP_NAME}.exe"'
+  ${EndIf}
+FunctionEnd
 
 Section "Uninstall"
   Delete "$DESKTOP\${APP_NAME}.lnk"
