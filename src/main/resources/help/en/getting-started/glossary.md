@@ -16,5 +16,5 @@ see: [getting-started/scan-cycle, concepts/fbd-ld-st]
 | **Constant Box `(=x)`** | Compile-time constant shown on an unconnected input pin. Double-click the pin to edit. |
 | **Bus** | A bundled multi-signal connection between two blocks rendered with 45-degree KiCad-style taps. |
 | **Hidden Wire** | A wire replaced by matching OCON/ICON net flags to avoid clutter across long distances. |
-| **Rung** | One horizontal logic row in a Ladder Diagram (LD) from left power rail to right coil(s). |
+| **Network** | One unit of a Ladder Diagram (LD): contacts, coils and boxes wired from the left power rail, with parallel branches. Also called a rung. |
 | **Macro Page** | A reusable sub-page with defined input/output pins that can be placed as a block on another page. |

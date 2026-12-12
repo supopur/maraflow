@@ -408,11 +408,10 @@ class MaraVmAndProtTest {
         // 1. LD page: DI0 OR DI1 -> DO0
         Page ldPage = new Page("MainLD", cz.maramat.model.IecLanguage.LD);
         cz.maramat.model.LadderRung rung = new cz.maramat.model.LadderRung(2, 0, "OR rung");
-        rung.getMainElements().add(new cz.maramat.model.LadderElement(cz.maramat.model.LadderElement.Kind.NO_CONTACT, "DI0"));
-        cz.maramat.model.LadderBranch br = new cz.maramat.model.LadderBranch(0, 0);
-        br.getElements().add(new cz.maramat.model.LadderElement(cz.maramat.model.LadderElement.Kind.NO_CONTACT, "DI1"));
-        rung.getParallelBranches().add(br);
-        rung.getCoils().add(new cz.maramat.model.LadderElement(cz.maramat.model.LadderElement.Kind.NORMAL_COIL, "DO0"));
+        rung.add(cz.maramat.model.LadderParallel.of(
+                        java.util.List.of(new cz.maramat.model.LadderElement(cz.maramat.model.LadderElement.Kind.NO_CONTACT, "DI0")),
+                        java.util.List.of(new cz.maramat.model.LadderElement(cz.maramat.model.LadderElement.Kind.NO_CONTACT, "DI1"))),
+                new cz.maramat.model.LadderElement(cz.maramat.model.LadderElement.Kind.NORMAL_COIL, "DO0"));
         ldPage.getRungs().add(rung);
 
         // 2. ST page: FOR loop + ABS + TON

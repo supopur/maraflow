@@ -7,9 +7,9 @@ import java.util.UUID;
  * - A Contact (--| |--, --|/|--, --|P|--, --|N|--)
  * - A Boolean Coil (--( )--, --(/)--, --(S)--, --(R)--, --(P)--, --(N)--)
  * - An Analog Output / Move Coil (--[AO :=]--, transfers a numeric/analog source operand to an AO/PWM/Register)
- * - A Function Block instance with EN/ENO power flow
+ * - A box (timer, counter) whose first boolean input takes the power flow and whose Q output passes it on
  */
-public class LadderElement {
+public final class LadderElement implements LadderNode {
 
     public enum Kind {
         NO_CONTACT("NO Contact", "--| |--", true, false),
@@ -25,7 +25,7 @@ public class LadderElement {
         NEG_EDGE_COIL("Falling Edge Coil", "--(N)--", false, true),
         ANALOG_COIL("Analog Output / Move", "--[AO :=]--", false, true),
 
-        FUNCTION_BLOCK("Function Block", "[FB]", false, false);
+        FUNCTION_BLOCK("Box", "[FB]", false, false);
 
         private final String displayName;
         private final String symbolText;
@@ -56,6 +56,10 @@ public class LadderElement {
         }
 
         public boolean isFunctionBlock() {
+            return this == FUNCTION_BLOCK;
+        }
+
+        public boolean isBox() {
             return this == FUNCTION_BLOCK;
         }
     }
@@ -100,6 +104,15 @@ public class LadderElement {
         this.comment = "";
     }
 
+    /** A new contact or coil without an operand, as the editor inserts it before the operand is typed. */
+    public static LadderElement blank(Kind kind) {
+        LadderElement el = new LadderElement(kind, "M0");
+        el.operand = "";
+        if (kind == Kind.ANALOG_COIL) el.sourceOperand = "";
+        return el;
+    }
+
+    @Override
     public LadderElement copy() {
         if (kind == Kind.FUNCTION_BLOCK && blockInstance != null) {
             LadderElement copy = new LadderElement(blockInstance.copy());
@@ -109,12 +122,15 @@ public class LadderElement {
             copy.comment = this.comment;
             return copy;
         }
-        LadderElement copy = new LadderElement(this.kind, this.sourceOperand, this.operand);
+        LadderElement copy = new LadderElement(this.kind, "M0");
         copy.id = this.id;
+        copy.operand = this.operand;
+        copy.sourceOperand = this.sourceOperand;
         copy.comment = this.comment;
         return copy;
     }
 
+    @Override
     public void resetRuntimeState() {
         energizedIn = false;
         energizedOut = false;
@@ -126,6 +142,7 @@ public class LadderElement {
         }
     }
 
+    @Override
     public String getId() {
         return id;
     }
@@ -174,6 +191,7 @@ public class LadderElement {
         this.blockInstance = blockInstance;
     }
 
+    @Override
     public boolean isEnergizedIn() {
         return energizedIn;
     }
@@ -182,6 +200,7 @@ public class LadderElement {
         this.energizedIn = energizedIn;
     }
 
+    @Override
     public boolean isEnergizedOut() {
         return energizedOut;
     }

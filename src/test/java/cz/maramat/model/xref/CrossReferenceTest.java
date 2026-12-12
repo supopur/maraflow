@@ -52,8 +52,8 @@ class CrossReferenceTest {
         fbd.getBlocks().add(pwm);
 
         LadderRung r = new LadderRung(2, 10, "start pump");
-        r.getMainElements().add(new LadderElement(LadderElement.Kind.NO_CONTACT, "DI3"));
-        r.getCoils().add(new LadderElement(LadderElement.Kind.NORMAL_COIL, "PumpOn"));
+        r.getNetwork().add(new LadderElement(LadderElement.Kind.NO_CONTACT, "DI3"));
+        r.getNetwork().add(new LadderElement(LadderElement.Kind.NORMAL_COIL, "PumpOn"));
         ld.getRungs().add(r);
 
         st.setStCode("IF PumpOn THEN\n  x := 1; // PumpOn stays\nEND_IF;\npumpon := FALSE;\n");
@@ -93,7 +93,7 @@ class CrossReferenceTest {
         assertTrue(project.getSymbolicTags().containsKey("PumpRun"));
         assertFalse(project.getSymbolicTags().containsKey("PumpOn"));
         assertEquals("Pump contactor", project.getSymbolicTagDescriptions().get("PumpRun"));
-        assertEquals("PumpRun", ld.getRungs().getFirst().getCoils().getFirst().getOperand());
+        assertEquals("PumpRun", ld.getRungs().getFirst().coils().getFirst().getOperand());
         assertEquals("IF PumpRun THEN\n  x := 1; // PumpOn stays\nEND_IF;\nPumpRun := FALSE;\n", st.getStCode());
     }
 
@@ -103,7 +103,7 @@ class CrossReferenceTest {
                 EnumSet.allOf(ProjectText.Kind.class), -1);
         List<ProjectSearch.Hit> hits = ProjectSearch.find(project, q);
         assertTrue(hits.size() >= 5, hits.toString());
-        List<ProjectSearch.Hit> comment = hits.stream().filter(h -> h.field().what().equals("Rung Comment")).toList();
+        List<ProjectSearch.Hit> comment = hits.stream().filter(h -> h.field().what().equals("Network Comment")).toList();
         assertEquals(1, comment.size());
         ProjectSearch.replace(comment, q, "fill");
         assertEquals("start fill", ld.getRungs().getFirst().getComment());
@@ -120,6 +120,6 @@ class CrossReferenceTest {
         List<ProjectSearch.Hit> hits = ProjectSearch.find(project, q);
         assertEquals(1, hits.size());
         ProjectSearch.replace(hits, q, "DI1$1");
-        assertEquals("DI13", ld.getRungs().getFirst().getMainElements().getFirst().getOperand());
+        assertEquals("DI13", ld.getRungs().getFirst().allElements().getFirst().getOperand());
     }
 }

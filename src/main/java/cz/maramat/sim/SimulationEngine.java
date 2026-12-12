@@ -5,8 +5,10 @@ import cz.maramat.model.DataType;
 import cz.maramat.model.EStopConfig;
 import cz.maramat.model.GraphicElement;
 import cz.maramat.model.IecLanguage;
-import cz.maramat.model.LadderBranch;
+import cz.maramat.model.LadderBoxes;
 import cz.maramat.model.LadderElement;
+import cz.maramat.model.LadderNode;
+import cz.maramat.model.LadderParallel;
 import cz.maramat.model.LadderRung;
 import cz.maramat.model.Page;
 import cz.maramat.model.PinInstance;
@@ -890,60 +892,34 @@ public class SimulationEngine {
         threadRungs.sort(Comparator.comparingInt(LadderRung::getOrder));
 
         for (LadderRung rung : threadRungs) {
-            List<LadderElement> mainEls = rung.getMainElements();
-            int n = mainEls.size();
-            // nodePower[col] represents power state before mainElements[col]; nodePower[n] is after all main elements
-            boolean[] nodePower = new boolean[n + 1];
-            nodePower[0] = true; // Left power rail is always energized
+            boolean out = evaluateLadderSeries(project, page, rung.getNetwork(), true, dtMs, simTimeSeconds);
+            rung.setRungOutputEnergized(out);
+        }
+    }
 
-            for (int col = 0; col < n; col++) {
-                // First check if any parallel branch starts at an earlier column and ends at col - 1
-                for (LadderBranch br : rung.getParallelBranches()) {
-                    if (br.getEndColumn() == col - 1 && br.getStartColumn() <= col - 1) {
-                        nodePower[col] |= br.isBranchEnergizedOut();
-                    }
+    /** Evaluates a series list from left to right and returns the power leaving its end. */
+    private boolean evaluateLadderSeries(Project project, Page page, List<LadderNode> series, boolean powerIn, double dtMs, double simTimeSeconds) {
+        boolean power = powerIn;
+        for (LadderNode node : series) {
+            if (node instanceof LadderParallel par) {
+                par.setEnergizedIn(power);
+                boolean any = false;
+                for (List<LadderNode> branch : par.getBranches()) {
+                    any |= evaluateLadderSeries(project, page, branch, power, dtMs, simTimeSeconds);
                 }
-
-                // Evaluate any parallel branch starting at col
-                for (LadderBranch br : rung.getParallelBranches()) {
-                    if (br.getStartColumn() == col) {
-                        boolean brPower = nodePower[col];
-                        br.setBranchEnergizedIn(brPower);
-                        for (LadderElement bel : br.getElements()) {
-                            brPower = evaluateLadderSeriesElement(project, page, bel, brPower, dtMs, simTimeSeconds);
-                        }
-                        br.setBranchEnergizedOut(brPower);
-                    }
+                par.setEnergizedOut(any);
+                power = any;
+            } else if (node instanceof LadderElement el) {
+                if (el.getKind().isCoil()) {
+                    evaluateLadderCoil(project, el, power);
+                    // A coil passes the power on unchanged, so elements may follow it.
+                    el.setEnergizedOut(power);
+                } else {
+                    power = evaluateLadderSeriesElement(project, page, el, power, dtMs, simTimeSeconds);
                 }
-
-                // Evaluate main series element at col
-                LadderElement mainEl = mainEls.get(col);
-                nodePower[col + 1] = evaluateLadderSeriesElement(project, page, mainEl, nodePower[col], dtMs, simTimeSeconds);
-            }
-
-            // Rejoin any parallel branches that end at the last column (>= n - 1)
-            boolean finalPower = nodePower[n];
-            for (LadderBranch br : rung.getParallelBranches()) {
-                if (br.getEndColumn() >= n - 1 && (n == 0 || br.getStartColumn() < n)) {
-                    if (n == 0) {
-                        boolean brPower = true;
-                        br.setBranchEnergizedIn(true);
-                        for (LadderElement bel : br.getElements()) {
-                            brPower = evaluateLadderSeriesElement(project, page, bel, brPower, dtMs, simTimeSeconds);
-                        }
-                        br.setBranchEnergizedOut(brPower);
-                    }
-                    finalPower |= br.isBranchEnergizedOut();
-                }
-            }
-
-            rung.setRungOutputEnergized(finalPower);
-
-            // Evaluate all output coils on the right of the rung
-            for (LadderElement coil : rung.getCoils()) {
-                evaluateLadderCoil(project, coil, finalPower);
             }
         }
+        return power;
     }
 
     private boolean evaluateLadderSeriesElement(Project project, Page page, LadderElement el, boolean powerIn, double dtMs, double simTimeSeconds) {
@@ -971,34 +947,35 @@ public class SimulationEngine {
         if (kind == LadderElement.Kind.FUNCTION_BLOCK && el.getBlockInstance() != null) {
             BlockInstance b = el.getBlockInstance();
             List<PinInstance> ins = b.getInputs();
-            if (!ins.isEmpty() && ins.getFirst().getShortName().equalsIgnoreCase("En")) {
-                ins.getFirst().setRuntimeValue(powerIn ? 1.0 : 0.0);
-                ins.getFirst().setConstantValue(powerIn ? "1" : "0");
-            }
-            // Populate other input pins from their operand/constant strings
+            int powerPin = LadderBoxes.powerPinIndex(b);
             for (int i = 0; i < ins.size(); i++) {
                 PinInstance pin = ins.get(i);
-                if (i == 0 && pin.getShortName().equalsIgnoreCase("En")) continue;
-                double val = getOperandValue(project, pin.getConstantValue());
-                pin.setRuntimeValue(val);
+                if (i == powerPin) {
+                    pin.setRuntimeValue(powerIn ? 1.0 : 0.0);
+                } else if (LadderBoxes.isEn(pin)) {
+                    // The box always runs; the power flow drives its IN, CU or CD pin.
+                    pin.setRuntimeValue(1.0);
+                } else {
+                    pin.setRuntimeValue(getOperandValue(project, pin.getLadderOperand()));
+                }
             }
             evaluateBlock(project, page, null, b, dtMs, simTimeSeconds, false, 0);
 
-            // Write any bound output pin operands (e.g., AO0, PWM0, REG_0)
             for (PinInstance outPin : b.getOutputs()) {
-                String targetOp = outPin.getConstantValue();
-                if (targetOp != null && !targetOp.isBlank() && !targetOp.equals("0")) {
+                String targetOp = outPin.getLadderOperand();
+                if (LadderBoxes.hasOutputTarget(targetOp)) {
                     setOperandValue(project, targetOp, outPin.getRuntimeValue());
                 }
             }
 
-            // Determine outgoing power flow: if primary output is BOOL (e.g., Timer Q, Comparator Y, Bool gate), use it when En is high; otherwise pass powerIn (ENO)
-            boolean outPower = powerIn;
-            if (!b.getOutputs().isEmpty()) {
-                PinInstance firstOut = b.getOutputs().getFirst();
-                if (firstOut.getDataType() == DataType.BOOL) {
-                    outPower = powerIn && (firstOut.getRuntimeValue() != 0.0);
-                }
+            int q = LadderBoxes.powerOutIndex(b);
+            boolean outPower;
+            if (q < 0) {
+                outPower = powerIn;
+            } else if (powerPin >= 0 && LadderBoxes.isEn(ins.get(powerPin))) {
+                outPower = powerIn && b.getOutputs().get(q).getRuntimeValue() != 0.0;
+            } else {
+                outPower = b.getOutputs().get(q).getRuntimeValue() != 0.0;
             }
             el.setOperandState(outPower);
             el.setEnergizedOut(outPower);

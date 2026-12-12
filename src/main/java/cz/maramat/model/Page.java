@@ -162,16 +162,9 @@ public class Page {
         }
         List<BlockInstance> all = new ArrayList<>(blocks);
         for (LadderRung r : rungs) {
-            for (LadderElement el : r.getMainElements()) {
+            for (LadderElement el : r.allElements()) {
                 if (el.getKind() == LadderElement.Kind.FUNCTION_BLOCK && el.getBlockInstance() != null) {
                     all.add(el.getBlockInstance());
-                }
-            }
-            for (LadderBranch br : r.getParallelBranches()) {
-                for (LadderElement el : br.getElements()) {
-                    if (el.getKind() == LadderElement.Kind.FUNCTION_BLOCK && el.getBlockInstance() != null) {
-                        all.add(el.getBlockInstance());
-                    }
                 }
             }
         }

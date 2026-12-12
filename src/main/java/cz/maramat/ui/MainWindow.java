@@ -12,7 +12,6 @@ import cz.maramat.model.BlockCatalog;
 import cz.maramat.model.BlockInstance;
 import cz.maramat.model.GraphicElement;
 import cz.maramat.model.IecLanguage;
-import cz.maramat.model.LadderBranch;
 import cz.maramat.model.LadderElement;
 import cz.maramat.model.LadderRung;
 import cz.maramat.model.Page;
@@ -683,7 +682,8 @@ public class MainWindow extends JFrame {
         cutItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_X, menuMask));
         cutItem.addActionListener(e -> {
             if (isActivePageSt()) stEditorPanel.cutEditorSelection();
-            else if (!isActivePageLadder()) fbdCanvas.cutSelection();
+            else if (isActivePageLadder()) ladderCanvas.cutSelection();
+            else fbdCanvas.cutSelection();
         });
         editMenu.add(cutItem);
 
@@ -691,7 +691,8 @@ public class MainWindow extends JFrame {
         copyItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_C, menuMask));
         copyItem.addActionListener(e -> {
             if (isActivePageSt()) stEditorPanel.copyEditorSelection();
-            else if (!isActivePageLadder()) fbdCanvas.copySelection();
+            else if (isActivePageLadder()) ladderCanvas.copySelection();
+            else fbdCanvas.copySelection();
         });
         editMenu.add(copyItem);
 
@@ -699,7 +700,8 @@ public class MainWindow extends JFrame {
         pasteItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_V, menuMask));
         pasteItem.addActionListener(e -> {
             if (isActivePageSt()) stEditorPanel.pasteEditorSelection();
-            else if (!isActivePageLadder()) fbdCanvas.pasteClipboard();
+            else if (isActivePageLadder()) ladderCanvas.pasteClipboard();
+            else fbdCanvas.pasteClipboard();
         });
         editMenu.add(pasteItem);
 
@@ -1182,7 +1184,8 @@ public class MainWindow extends JFrame {
                 for (int r = 0; r < page.getRungs().size(); r++) {
                     LadderRung rung = page.getRungs().get(r);
                     if (rungContains(rung, loc.itemId()) || (loc.itemId() != null && loc.itemId().equals(rung.getId()))) {
-                        ladderCanvas.selectAndCenterRung(r);
+                        ladderCanvas.revealItem(r, loc.itemId());
+                        ladderCanvas.requestFocusInWindow();
                         return;
                     }
                 }
@@ -1263,10 +1266,7 @@ public class MainWindow extends JFrame {
 
     private static boolean rungContains(LadderRung r, String id) {
         if (id == null) return false;
-        List<LadderElement> all = new ArrayList<>(r.getMainElements());
-        all.addAll(r.getCoils());
-        for (LadderBranch br : r.getParallelBranches()) all.addAll(br.getElements());
-        for (LadderElement el : all) {
+        for (LadderElement el : r.allElements()) {
             if (id.equals(el.getId())) return true;
             if (el.getBlockInstance() != null && id.equals(el.getBlockInstance().getId())) return true;
         }
@@ -1375,6 +1375,11 @@ public class MainWindow extends JFrame {
             @Override
             public void onLadderAddParallelBranch() {
                 ladderCanvas.addParallelBranchOnSelectedRung();
+            }
+
+            @Override
+            public void onLadderInsertBox(cz.maramat.model.LadderBoxes.Type type) {
+                ladderCanvas.insertBox(type);
             }
 
             @Override
@@ -1817,10 +1822,8 @@ public class MainWindow extends JFrame {
         for (int i = 0; i < page.getRungs().size(); i++) {
             LadderRung r = page.getRungs().get(i);
             boolean match = r.getComment().toLowerCase().contains(query)
-                    || ("rung " + (i + 1)).contains(query)
-                    || r.getMainElements().stream().anyMatch(el -> elMatches(el, query))
-                    || r.getCoils().stream().anyMatch(el -> elMatches(el, query))
-                    || r.getParallelBranches().stream().anyMatch(br -> br.getElements().stream().anyMatch(el -> elMatches(el, query)));
+                    || ("network " + (i + 1)).contains(query)
+                    || r.allElements().stream().anyMatch(el -> elMatches(el, query));
             if (match) {
                 matchingRungIndices.add(i);
             }
@@ -1833,7 +1836,7 @@ public class MainWindow extends JFrame {
 
         int firstRung = matchingRungIndices.getFirst();
         ladderCanvas.selectAndCenterRung(firstRung);
-        plcLogPanel.appendLog("Found match in Rung " + (firstRung + 1) + " for '" + q.trim() + "' (" + matchingRungIndices.size() + " matches total).");
+        plcLogPanel.appendLog("Found match in Network " + (firstRung + 1) + " for '" + q.trim() + "' (" + matchingRungIndices.size() + " matches total).");
     }
 
     private boolean elMatches(LadderElement el, String query) {

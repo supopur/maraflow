@@ -16,5 +16,5 @@ see: [getting-started/scan-cycle, concepts/fbd-ld-st]
 | **Konstanta `(=x)`** | Konstanta doby překladu na nezapojeném vstupu. Dvojklikem na pin ji lze upravit. |
 | **Sběrnice (Bus)** | Svazek více signálů mezi dvěma bloky vykreslený pod úhlem 45 stupňů (styl KiCad). |
 | **Skrytý vodič** | Spoj nahrazený párem značek sítě (OCON/ICON) pro přehlednost na delší vzdálenost. |
-| **Příčka (Rung)** | Jeden vodorovný řádek logiky v žebříčkovém schématu (LD) od levé napájecí lišty k cívce. |
+| **Síť (Network)** | Jedna jednotka žebříčkového schématu (LD): kontakty, cívky a bloky zapojené od levé napájecí lišty, s paralelními větvemi. Také příčka. |
 | **Makro stránka** | Znovupoužitelná podstránka se vstupy a výstupy, kterou lze vložit jako blok do jiné stránky. |

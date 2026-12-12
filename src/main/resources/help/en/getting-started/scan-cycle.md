@@ -12,7 +12,7 @@ Unlike a desktop program that runs from `main()` and exits, a PLC executes your 
 ## The Three Phases of Every Scan
 
 1. **Read Inputs** — The PLC samples all physical digital/analog inputs and copies them into an input image table.
-2. **Execute Program** — Blocks or rungs run in deterministic order (sorted by Thread ID, then Order `O:`).
+2. **Execute Program** — Blocks or ladder networks run in deterministic order (sorted by Thread ID, then Order `O:`).
 3. **Write Outputs** — Computed output values are committed to the physical outputs at the end of the cycle.
 
 ```

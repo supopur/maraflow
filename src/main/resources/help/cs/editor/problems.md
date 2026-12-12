@@ -9,7 +9,7 @@ see: [editor/fbd-canvas, editor/batch-edit, editor/shortcuts]
 
 MaraFlow kontroluje projekt průběžně při úpravách. Počet chyb a varování je vpravo na panelu nástrojů; kliknutím na něj nebo přes **Window > Problems** otevřete seznam.
 
-Dvojklik na řádek nebo `Enter` skočí na blok, příčku nebo řádek ST. Pokud se řádek týká více bloků, najdete je všechny v nabídce pravého tlačítka. Bloky s problémem mají v pravém horním rohu odznak; po najetí myší se zobrazí zpráva.
+Dvojklik na řádek nebo `Enter` skočí na blok, prvek žebříčku nebo řádek ST. Pokud se řádek týká více bloků, najdete je všechny v nabídce pravého tlačítka. Bloky s problémem mají v pravém horním rohu odznak; po najetí myší se zobrazí zpráva.
 
 Překlad klávesou `F7` přidá stejná zjištění do výpisu překladu.
 

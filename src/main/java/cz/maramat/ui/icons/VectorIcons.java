@@ -574,6 +574,25 @@ public final class VectorIcons {
         };
     }
 
+    public static Icon ladderBoxIcon(String label) {
+        return new ScaledIcon(24, 16) {
+            @Override
+            protected void paintLogical(Component c, Graphics2D g2) {
+                g2.setColor(ink());
+                g2.setStroke(new BasicStroke(1.3f));
+                g2.drawLine(0, 9, 3, 9);
+                g2.drawLine(20, 9, 23, 9);
+                g2.setColor(accentBlue());
+                g2.fillRect(3, 1, 17, 5);
+                g2.setColor(ink());
+                g2.drawRect(3, 1, 17, 14);
+                g2.setFont(new Font("SansSerif", Font.BOLD, 6));
+                java.awt.FontMetrics fm = g2.getFontMetrics();
+                g2.drawString(label, 12 - fm.stringWidth(label) / 2, 13);
+            }
+        };
+    }
+
     public static Icon ladderAnalogCoilIcon() {
         return new ScaledIcon(22, 16) {
             @Override
@@ -584,7 +603,7 @@ public final class VectorIcons {
                 g2.drawLine(18, 8, 21, 8);
                 g2.drawRect(3, 2, 15, 11);
                 g2.setFont(new Font("SansSerif", Font.BOLD, 7));
-                g2.drawString("AO", 5, 10);
+                g2.drawString("MOV", 4, 10);
             }
         };
     }

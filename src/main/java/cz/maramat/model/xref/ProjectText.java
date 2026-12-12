@@ -3,7 +3,6 @@ package cz.maramat.model.xref;
 import cz.maramat.model.BlockInstance;
 import cz.maramat.model.GraphicElement;
 import cz.maramat.model.IecLanguage;
-import cz.maramat.model.LadderBranch;
 import cz.maramat.model.LadderElement;
 import cz.maramat.model.LadderRung;
 import cz.maramat.model.Page;
@@ -141,6 +140,20 @@ public final class ProjectText {
             out.add(new Field(pi, pn, id, nm, s.label(), ref ? Kind.REFERENCE : Kind.TEXT, acc,
                     () -> BlockParams.valuesWithDefaults(b).getOrDefault(key, ""), set));
         }
+        if (page.getLanguage() == cz.maramat.model.IecLanguage.LD) {
+            // Box pins in a ladder network hold operands, not constants.
+            for (int k : cz.maramat.model.LadderBoxes.operandInputs(b)) {
+                PinInstance p = b.getInputs().get(k);
+                out.add(new Field(pi, pn, id, nm, "Pin " + p.getShortName(), Kind.REFERENCE, Access.READ,
+                        p::getLadderOperand, p::setLadderOperand));
+            }
+            for (int k : cz.maramat.model.LadderBoxes.operandOutputs(b)) {
+                PinInstance p = b.getOutputs().get(k);
+                out.add(new Field(pi, pn, id, nm, "Pin " + p.getShortName(), Kind.REFERENCE, Access.WRITE,
+                        p::getLadderOperand, p::setLadderOperand));
+            }
+            return;
+        }
         for (int k = 0; k < b.getInputs().size(); k++) {
             if (page.isInputPinConnected(id, k)) continue;
             PinInstance p = b.getInputs().get(k);
@@ -165,12 +178,9 @@ public final class ProjectText {
     }
 
     private static void addRung(List<Field> out, int pi, String pn, int r, LadderRung rung) {
-        String rn = "Rung " + (r + 1);
-        out.add(new Field(pi, pn, rung.getId(), rn, "Rung Comment", Kind.TEXT, Access.NONE, rung::getComment, rung::setComment));
-        List<LadderElement> els = new ArrayList<>(rung.getMainElements());
-        for (LadderBranch br : rung.getParallelBranches()) els.addAll(br.getElements());
-        els.addAll(rung.getCoils());
-        for (LadderElement el : els) {
+        String rn = "Network " + (r + 1);
+        out.add(new Field(pi, pn, rung.getId(), rn, "Network Comment", Kind.TEXT, Access.NONE, rung::getComment, rung::setComment));
+        for (LadderElement el : rung.allElements()) {
             if (el.getKind() == LadderElement.Kind.FUNCTION_BLOCK) continue;
             String what = el.getKind().getDisplayName();
             Access acc = el.getKind().isCoil() ? Access.WRITE : Access.READ;

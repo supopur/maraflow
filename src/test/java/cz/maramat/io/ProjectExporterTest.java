@@ -52,8 +52,8 @@ class ProjectExporterTest {
         // 2. Ladder page with contact and analog coil
         Page ldPage = new Page("MotorLD", IecLanguage.LD);
         LadderRung rung = new LadderRung(1, 1, "Start Motor");
-        rung.getMainElements().add(new LadderElement(LadderElement.Kind.NO_CONTACT, "DI0"));
-        rung.getCoils().add(new LadderElement(LadderElement.Kind.ANALOG_COIL, "100", "AQ0"));
+        rung.getNetwork().add(new LadderElement(LadderElement.Kind.NO_CONTACT, "DI0"));
+        rung.getNetwork().add(new LadderElement(LadderElement.Kind.ANALOG_COIL, "100", "AQ0"));
         ldPage.getRungs().add(rung);
         project.getPages().add(ldPage);
 

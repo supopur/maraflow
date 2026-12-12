@@ -278,10 +278,11 @@ public class PageTabBar extends JPanel {
         Page p = new Page("!EStop", chosen);
         p.setEStopPage(true);
         if (chosen == IecLanguage.LD) {
-            LadderRung r1 = new LadderRung(4, 10, "Dedicated E-Stop Handler: Disable DO0, Energize Fault Beacon DO7");
-            r1.getMainElements().add(new LadderElement(LadderElement.Kind.NO_CONTACT, "TRUE"));
-            r1.getCoils().add(new LadderElement(LadderElement.Kind.RESET_COIL, "DO0"));
-            r1.getCoils().add(new LadderElement(LadderElement.Kind.NORMAL_COIL, "DO7"));
+            LadderRung r1 = new LadderRung(4, 10, "E-Stop: drive off, fault beacon on");
+            r1.add(new LadderElement(LadderElement.Kind.NO_CONTACT, "TRUE"),
+                    cz.maramat.model.LadderParallel.of(
+                            java.util.List.of(new LadderElement(LadderElement.Kind.RESET_COIL, "DO0")),
+                            java.util.List.of(new LadderElement(LadderElement.Kind.NORMAL_COIL, "DO7"))));
             p.getRungs().add(r1);
         } else if (chosen == IecLanguage.ST) {
             p.setStThreadId(4);
@@ -348,9 +349,9 @@ public class PageTabBar extends JPanel {
                 populateDefaultMacroBoundaryBlocks(p);
             }
         } else if (chosenLang == IecLanguage.LD) {
-            LadderRung r1 = new LadderRung(project.getDefaultThreadId(), 10, "Rung 1");
-            r1.getMainElements().add(new LadderElement(LadderElement.Kind.NO_CONTACT, "DI0"));
-            r1.getCoils().add(new LadderElement(LadderElement.Kind.NORMAL_COIL, "DO0"));
+            LadderRung r1 = new LadderRung(project.getDefaultThreadId(), 10, "");
+            r1.add(new LadderElement(LadderElement.Kind.NO_CONTACT, "DI0"),
+                    new LadderElement(LadderElement.Kind.NORMAL_COIL, "DO0"));
             p.getRungs().add(r1);
         } else if (chosenLang == IecLanguage.ST) {
             p.setStThreadId(project.getDefaultThreadId());

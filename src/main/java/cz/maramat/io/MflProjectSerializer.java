@@ -9,8 +9,9 @@ import cz.maramat.model.EStopConfig;
 import cz.maramat.model.GraphicElement;
 import cz.maramat.model.HeaderColor;
 import cz.maramat.model.IecLanguage;
-import cz.maramat.model.LadderBranch;
 import cz.maramat.model.LadderElement;
+import cz.maramat.model.LadderNode;
+import cz.maramat.model.LadderParallel;
 import cz.maramat.model.LadderRung;
 import cz.maramat.model.Page;
 import cz.maramat.model.PinInstance;
@@ -231,28 +232,7 @@ public final class MflProjectSerializer {
                 props.setProperty(rp + "threadId", Integer.toString(rung.getThreadId()));
                 props.setProperty(rp + "order", Integer.toString(rung.getOrder()));
 
-                props.setProperty(rp + "mainCount", Integer.toString(rung.getMainElements().size()));
-                for (int mi = 0; mi < rung.getMainElements().size(); mi++) {
-                    saveLadderElement(props, rp + "main." + mi + ".", rung.getMainElements().get(mi));
-                }
-
-                props.setProperty(rp + "branchCount", Integer.toString(rung.getParallelBranches().size()));
-                for (int bri = 0; bri < rung.getParallelBranches().size(); bri++) {
-                    LadderBranch br = rung.getParallelBranches().get(bri);
-                    String brp = rp + "branch." + bri + ".";
-                    props.setProperty(brp + "id", br.getId());
-                    props.setProperty(brp + "startCol", Integer.toString(br.getStartColumn()));
-                    props.setProperty(brp + "endCol", Integer.toString(br.getEndColumn()));
-                    props.setProperty(brp + "elCount", Integer.toString(br.getElements().size()));
-                    for (int eli = 0; eli < br.getElements().size(); eli++) {
-                        saveLadderElement(props, brp + "el." + eli + ".", br.getElements().get(eli));
-                    }
-                }
-
-                props.setProperty(rp + "coilCount", Integer.toString(rung.getCoils().size()));
-                for (int ci = 0; ci < rung.getCoils().size(); ci++) {
-                    saveLadderElement(props, rp + "coil." + ci + ".", rung.getCoils().get(ci));
-                }
+                saveLadderSeries(props, rp + "net.", rung.getNetwork());
             }
         }
 
@@ -357,6 +337,45 @@ public final class MflProjectSerializer {
         }
     }
 
+    /**
+     * A network is saved as a series list: {@code n} nodes, each either an element or a parallel
+     * group ({@code par=1}) with {@code b} branches, every branch again a series list.
+     */
+    private static void saveLadderSeries(Properties props, String sp, List<LadderNode> series) {
+        props.setProperty(sp + "n", Integer.toString(series.size()));
+        for (int i = 0; i < series.size(); i++) {
+            String np = sp + i + ".";
+            if (series.get(i) instanceof LadderParallel par) {
+                props.setProperty(np + "par", "1");
+                props.setProperty(np + "id", par.getId());
+                props.setProperty(np + "b", Integer.toString(par.getBranches().size()));
+                for (int bi = 0; bi < par.getBranches().size(); bi++) {
+                    saveLadderSeries(props, np + "b" + bi + ".", par.getBranches().get(bi));
+                }
+            } else if (series.get(i) instanceof LadderElement el) {
+                saveLadderElement(props, np, el);
+            }
+        }
+    }
+
+    private static void loadLadderSeries(Properties props, String sp, List<LadderNode> series) throws IOException {
+        int n = Integer.parseInt(props.getProperty(sp + "n", "0"));
+        for (int i = 0; i < n; i++) {
+            String np = sp + i + ".";
+            if ("1".equals(props.getProperty(np + "par"))) {
+                LadderParallel par = new LadderParallel();
+                par.setId(props.getProperty(np + "id", par.getId()));
+                int bc = Integer.parseInt(props.getProperty(np + "b", "0"));
+                for (int bi = 0; bi < bc; bi++) {
+                    loadLadderSeries(props, np + "b" + bi + ".", par.addBranch());
+                }
+                series.add(par);
+            } else {
+                series.add(loadLadderElement(props, np, i));
+            }
+        }
+    }
+
     private static void saveLadderElement(Properties props, String ep, LadderElement el) {
         props.setProperty(ep + "id", el.getId());
         props.setProperty(ep + "kind", el.getKind().name());
@@ -395,6 +414,7 @@ public final class MflProjectSerializer {
             props.setProperty(bp + "in." + ii + ".full", pin.getFullName());
             props.setProperty(bp + "in." + ii + ".type", pin.getDataType().name());
             props.setProperty(bp + "in." + ii + ".const", pin.getConstantValue());
+            if (!pin.getLadderOperand().isEmpty()) props.setProperty(bp + "in." + ii + ".lop", pin.getLadderOperand());
             if (pin.isNegated()) {
                 props.setProperty(bp + "in." + ii + ".negated", "true");
             }
@@ -407,6 +427,7 @@ public final class MflProjectSerializer {
             props.setProperty(bp + "out." + oi + ".full", pin.getFullName());
             props.setProperty(bp + "out." + oi + ".type", pin.getDataType().name());
             props.setProperty(bp + "out." + oi + ".const", pin.getConstantValue());
+            if (!pin.getLadderOperand().isEmpty()) props.setProperty(bp + "out." + oi + ".lop", pin.getLadderOperand());
             if (pin.isNegated()) {
                 props.setProperty(bp + "out." + oi + ".negated", "true");
             }
@@ -672,29 +693,7 @@ public final class MflProjectSerializer {
                 LadderRung rung = new LadderRung(tid, ord, comment);
                 rung.setId(props.getProperty(rp + "id", rung.getId()));
 
-                int mainCount = Integer.parseInt(props.getProperty(rp + "mainCount", "0"));
-                for (int mi = 0; mi < mainCount; mi++) {
-                    rung.getMainElements().add(loadLadderElement(props, rp + "main." + mi + ".", mi));
-                }
-
-                int branchCount = Integer.parseInt(props.getProperty(rp + "branchCount", "0"));
-                for (int bri = 0; bri < branchCount; bri++) {
-                    String brp = rp + "branch." + bri + ".";
-                    int sCol = Integer.parseInt(props.getProperty(brp + "startCol", "0"));
-                    int eCol = Integer.parseInt(props.getProperty(brp + "endCol", "0"));
-                    LadderBranch br = new LadderBranch(sCol, eCol);
-                    br.setId(props.getProperty(brp + "id", br.getId()));
-                    int elCount = Integer.parseInt(props.getProperty(brp + "elCount", "0"));
-                    for (int eli = 0; eli < elCount; eli++) {
-                        br.getElements().add(loadLadderElement(props, brp + "el." + eli + ".", eli));
-                    }
-                    rung.getParallelBranches().add(br);
-                }
-
-                int coilCount = Integer.parseInt(props.getProperty(rp + "coilCount", "0"));
-                for (int ci = 0; ci < coilCount; ci++) {
-                    rung.getCoils().add(loadLadderElement(props, rp + "coil." + ci + ".", ci));
-                }
+                loadLadderSeries(props, rp + "net.", rung.getNetwork());
 
                 page.getRungs().add(rung);
             }
@@ -769,6 +768,7 @@ public final class MflProjectSerializer {
                 DataType dt = DataType.valueOf(props.getProperty(bp + "in." + ii + ".type", "BOOL"));
                 String cv = props.getProperty(bp + "in." + ii + ".const", dt.getDefaultConstant());
                 PinInstance pin = new PinInstance(sn, fn, dt, true, cv);
+                pin.setLadderOperand(props.getProperty(bp + "in." + ii + ".lop", ""));
                 pin.setNegated(Boolean.parseBoolean(props.getProperty(bp + "in." + ii + ".negated", "false")));
                 b.getInputs().add(pin);
             }
@@ -783,6 +783,7 @@ public final class MflProjectSerializer {
                 DataType dt = DataType.valueOf(props.getProperty(bp + "out." + oi + ".type", "BOOL"));
                 String cv = props.getProperty(bp + "out." + oi + ".const", dt.getDefaultConstant());
                 PinInstance pin = new PinInstance(sn, fn, dt, false, cv);
+                pin.setLadderOperand(props.getProperty(bp + "out." + oi + ".lop", ""));
                 pin.setNegated(Boolean.parseBoolean(props.getProperty(bp + "out." + oi + ".negated", "false")));
                 b.getOutputs().add(pin);
             }

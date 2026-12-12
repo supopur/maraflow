@@ -13,7 +13,6 @@ import cz.maramat.model.BlockInstance;
 import cz.maramat.model.DataType;
 import cz.maramat.model.EStopConfig;
 import cz.maramat.model.IecLanguage;
-import cz.maramat.model.LadderBranch;
 import cz.maramat.model.LadderElement;
 import cz.maramat.model.LadderRung;
 import cz.maramat.model.Page;
@@ -1163,19 +1162,13 @@ public final class ProjectExporter {
                 }
             } else if (p.getLanguage() == IecLanguage.LD) {
                 for (LadderRung rung : p.getRungs()) {
-                    for (LadderElement el : rung.getMainElements()) {
+                    for (LadderElement el : rung.allElements()) {
                         scanGpioMatches(el.getOperand(), gpioPat, di, dOut, ai, ao);
                         scanGpioMatches(el.getSourceOperand(), gpioPat, di, dOut, ai, ao);
-                    }
-                    for (LadderBranch br : rung.getParallelBranches()) {
-                        for (LadderElement el : br.getElements()) {
-                            scanGpioMatches(el.getOperand(), gpioPat, di, dOut, ai, ao);
-                            scanGpioMatches(el.getSourceOperand(), gpioPat, di, dOut, ai, ao);
+                        if (el.getBlockInstance() != null) {
+                            for (var pin : el.getBlockInstance().getInputs()) scanGpioMatches(pin.getLadderOperand(), gpioPat, di, dOut, ai, ao);
+                            for (var pin : el.getBlockInstance().getOutputs()) scanGpioMatches(pin.getLadderOperand(), gpioPat, di, dOut, ai, ao);
                         }
-                    }
-                    for (LadderElement coil : rung.getCoils()) {
-                        scanGpioMatches(coil.getOperand(), gpioPat, di, dOut, ai, ao);
-                        scanGpioMatches(coil.getSourceOperand(), gpioPat, di, dOut, ai, ao);
                     }
                 }
             } else if (p.getLanguage() == IecLanguage.ST) {

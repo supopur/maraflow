@@ -4,8 +4,10 @@ import cz.maramat.model.BlockCatalog;
 import cz.maramat.model.BlockDefinition;
 import cz.maramat.model.BlockInstance;
 import cz.maramat.model.IecLanguage;
-import cz.maramat.model.LadderBranch;
+import cz.maramat.model.LadderBoxes;
 import cz.maramat.model.LadderElement;
+import cz.maramat.model.LadderNode;
+import cz.maramat.model.LadderParallel;
 import cz.maramat.model.LadderRung;
 import cz.maramat.model.Page;
 import cz.maramat.ui.render.LdRenderer;
@@ -15,6 +17,8 @@ import java.awt.Graphics2D;
 import java.awt.Rectangle;
 import java.awt.image.BufferedImage;
 import java.lang.ref.SoftReference;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -29,7 +33,6 @@ public final class LdDiagramRenderer {
     public record ParsedLdDiagram(Page page, boolean liveSim, String caption) {}
 
     private static final Pattern RUNG_PATTERN = Pattern.compile("^rung\\s+\"(.*)\"$");
-    private static final Pattern BRANCH_PATTERN = Pattern.compile("^branch\\s+(\\d+)\\.\\.(\\d+)\\s*:\\s*(.+)$");
     private static final Pattern CAPTION_PATTERN = Pattern.compile("^caption\\s+\"(.*)\"$");
 
     private static final Map<String, SoftReference<BufferedImage>> IMAGE_CACHE = new ConcurrentHashMap<>();
@@ -76,22 +79,6 @@ public final class LdDiagramRenderer {
                 }
                 currentRung = new LadderRung(2, order++, comment);
                 page.getRungs().add(currentRung);
-            } else if (line.startsWith("branch ")) {
-                if (currentRung == null) {
-                    throw new IllegalArgumentException("Line " + lineNo + ": branch without preceding rung");
-                }
-                Matcher m = BRANCH_PATTERN.matcher(line);
-                if (!m.matches()) {
-                    throw new IllegalArgumentException("Line " + lineNo + ": invalid branch syntax: " + line);
-                }
-                int sCol = Integer.parseInt(m.group(1));
-                int eCol = Integer.parseInt(m.group(2));
-                LadderBranch br = new LadderBranch(sCol, eCol);
-                for (String part : m.group(3).split("->")) {
-                    LadderElement el = parseElement(part.trim(), lineNo);
-                    br.getElements().add(el);
-                }
-                currentRung.getParallelBranches().add(br);
             } else if (line.startsWith("live ")) {
                 String expr = line.substring(5).trim();
                 for (String tok : expr.split("\\s+")) {
@@ -114,14 +101,7 @@ public final class LdDiagramRenderer {
                     currentRung = new LadderRung(2, order++, "");
                     page.getRungs().add(currentRung);
                 }
-                for (String part : line.split("->")) {
-                    LadderElement el = parseElement(part.trim(), lineNo);
-                    if (el.getKind().isCoil()) {
-                        currentRung.getCoils().add(el);
-                    } else {
-                        currentRung.getMainElements().add(el);
-                    }
-                }
+                currentRung.getNetwork().addAll(new SeriesParser(line, lineNo).parseLine());
             }
         }
 
@@ -193,61 +173,144 @@ public final class LdDiagramRenderer {
                 }
                 yield new LadderElement(LadderElement.Kind.ANALOG_COIL, sd[0].trim(), sd[1].trim());
             }
-            case "fb" -> {
-                String[] fbParts = arg.split("\\s+");
-                BlockDefinition def = BlockCatalog.getById(fbParts[0]);
-                if (def == null) {
-                    throw new IllegalArgumentException("Line " + lineNo + ": unknown catalog block: " + fbParts[0]);
-                }
-                String name = def.getInstancePrefix() + "1";
-                for (int i = 1; i < fbParts.length; i++) {
-                    if (fbParts[i].startsWith("name=")) {
-                        name = fbParts[i].substring(5);
-                    }
-                }
-                yield new LadderElement(new BlockInstance(def, name, 0, 0, 2, 1));
-            }
+            case "box" -> parseBox(arg, lineNo);
             default -> throw new IllegalArgumentException("Line " + lineNo + ": unknown LD element '" + kw + "'");
         };
     }
 
-    private static void applyLiveStates(Page page, Map<String, Boolean> liveStates) {
-        for (LadderRung rung : page.getRungs()) {
-            boolean power = true;
-            for (LadderElement el : rung.getMainElements()) {
-                boolean opState = liveStates.getOrDefault(el.getOperand(), false);
-                el.setOperandState(opState);
-                el.setEnergizedIn(power);
-                boolean conducts = switch (el.getKind()) {
-                    case NC_CONTACT -> !opState;
-                    case NO_CONTACT, POS_EDGE_CONTACT, NEG_EDGE_CONTACT -> opState;
-                    default -> true;
-                };
-                power = power && conducts;
-                el.setEnergizedOut(power);
+    /** box TON T1 PT=2000 ET=REG_1 */
+    private static LadderElement parseBox(String arg, int lineNo) {
+        String[] parts = arg.split("\\s+");
+        LadderBoxes.Type type;
+        try {
+            type = LadderBoxes.Type.valueOf(parts[0].toUpperCase(java.util.Locale.ROOT));
+        } catch (IllegalArgumentException ex) {
+            throw new IllegalArgumentException("Line " + lineNo + ": unknown box type: " + parts[0]);
+        }
+        LadderElement el = LadderBoxes.create(type, null);
+        BlockInstance b = el.getBlockInstance();
+        for (int i = 1; i < parts.length; i++) {
+            int eq = parts[i].indexOf('=');
+            if (eq < 0) {
+                b.setName(parts[i]);
+                continue;
             }
-            for (LadderBranch br : rung.getParallelBranches()) {
-                boolean brPower = true;
-                br.setBranchEnergizedIn(true);
-                for (LadderElement bel : br.getElements()) {
-                    boolean opState = liveStates.getOrDefault(bel.getOperand(), false);
-                    bel.setOperandState(opState);
-                    bel.setEnergizedIn(brPower);
-                    boolean conducts = bel.getKind() == LadderElement.Kind.NC_CONTACT ? !opState : opState;
-                    brPower = brPower && conducts;
-                    bel.setEnergizedOut(brPower);
+            String pin = parts[i].substring(0, eq);
+            String val = parts[i].substring(eq + 1);
+            boolean found = false;
+            for (var in : b.getInputs()) {
+                if (in.getShortName().equalsIgnoreCase(pin)) { in.setLadderOperand(val); found = true; }
+            }
+            for (var out : b.getOutputs()) {
+                if (out.getShortName().equalsIgnoreCase(pin)) { out.setLadderOperand(val); found = true; }
+            }
+            if (!found) throw new IllegalArgumentException("Line " + lineNo + ": box " + type.title + " has no pin " + pin);
+        }
+        el.setOperand(b.getName());
+        return el;
+    }
+
+    /** Reads one network line: a -> (b | c -> d) -> coil e. An empty branch is written as wire. */
+    private static final class SeriesParser {
+        private final List<String> tokens = new ArrayList<>();
+        private final int lineNo;
+        private int pos;
+
+        SeriesParser(String line, int lineNo) {
+            this.lineNo = lineNo;
+            StringBuilder cur = new StringBuilder();
+            for (int i = 0; i < line.length(); i++) {
+                char c = line.charAt(i);
+                String delim = null;
+                if (c == '(' || c == ')' || c == '|') delim = String.valueOf(c);
+                else if (c == '-' && i + 1 < line.length() && line.charAt(i + 1) == '>') delim = "->";
+                if (delim == null) {
+                    cur.append(c);
+                    continue;
                 }
-                br.setBranchEnergizedOut(brPower);
-                power = power || brPower;
+                if (!cur.toString().isBlank()) tokens.add(cur.toString().trim());
+                cur.setLength(0);
+                tokens.add(delim);
+                if (delim.equals("->")) i++;
             }
-            rung.setRungOutputEnergized(power);
-            for (LadderElement coil : rung.getCoils()) {
-                boolean opState = liveStates.getOrDefault(coil.getOperand(), power);
-                coil.setOperandState(opState);
-                coil.setEnergizedIn(power);
-                coil.setEnergizedOut(power);
+            if (!cur.toString().isBlank()) tokens.add(cur.toString().trim());
+        }
+
+        List<LadderNode> parseLine() {
+            List<LadderNode> s = series(false);
+            if (pos < tokens.size()) throw error("unexpected '" + tokens.get(pos) + "'");
+            return s;
+        }
+
+        private List<LadderNode> series(boolean inBranch) {
+            List<LadderNode> out = new ArrayList<>();
+            while (true) {
+                String t = peek();
+                if (t == null) throw error("missing element");
+                if (t.equals("(")) {
+                    pos++;
+                    LadderParallel par = new LadderParallel();
+                    par.getBranches().add(series(true));
+                    while ("|".equals(peek())) {
+                        pos++;
+                        par.getBranches().add(series(true));
+                    }
+                    if (!")".equals(peek())) throw error("missing ')'");
+                    pos++;
+                    out.add(par);
+                } else if (inBranch && t.equalsIgnoreCase("wire")) {
+                    pos++;
+                } else if (t.equals("->") || t.equals("|") || t.equals(")")) {
+                    throw error("unexpected '" + t + "'");
+                } else {
+                    pos++;
+                    out.add(parseElement(t, lineNo));
+                }
+                if (!"->".equals(peek())) return out;
+                pos++;
             }
         }
+
+        private String peek() {
+            return pos < tokens.size() ? tokens.get(pos) : null;
+        }
+
+        private IllegalArgumentException error(String msg) {
+            return new IllegalArgumentException("Line " + lineNo + ": " + msg);
+        }
+    }
+
+    private static void applyLiveStates(Page page, Map<String, Boolean> liveStates) {
+        for (LadderRung rung : page.getRungs()) {
+            rung.setRungOutputEnergized(applyLive(rung.getNetwork(), true, liveStates));
+        }
+    }
+
+    private static boolean applyLive(List<LadderNode> series, boolean powerIn, Map<String, Boolean> liveStates) {
+        boolean power = powerIn;
+        for (LadderNode n : series) {
+            if (n instanceof LadderParallel par) {
+                par.setEnergizedIn(power);
+                boolean any = false;
+                for (List<LadderNode> b : par.getBranches()) any |= applyLive(b, power, liveStates);
+                par.setEnergizedOut(any);
+                power = any;
+            } else if (n instanceof LadderElement el) {
+                el.setEnergizedIn(power);
+                if (el.getKind().isCoil()) {
+                    el.setOperandState(liveStates.getOrDefault(el.getOperand(), power));
+                } else if (el.getKind().isContact()) {
+                    boolean opState = liveStates.getOrDefault(el.getOperand(), false);
+                    el.setOperandState(opState);
+                    boolean conducts = el.getKind() == LadderElement.Kind.NC_CONTACT ? !opState : opState;
+                    power = power && conducts;
+                } else {
+                    power = power && liveStates.getOrDefault(el.getOperand() + ".Q", power);
+                }
+                el.setEnergizedOut(power);
+            }
+        }
+        return power;
     }
 
     private static String stripComment(String line) {

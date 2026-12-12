@@ -4,7 +4,6 @@ import cz.maramat.compiler.Problem.Location;
 import cz.maramat.compiler.Problem.Severity;
 import cz.maramat.model.BlockInstance;
 import cz.maramat.model.IecLanguage;
-import cz.maramat.model.LadderBranch;
 import cz.maramat.model.LadderElement;
 import cz.maramat.model.LadderRung;
 import cz.maramat.model.Page;
@@ -168,21 +167,32 @@ public final class ProjectChecker {
                 writers.computeIfAbsent(op.trim().toUpperCase(Locale.ROOT), x -> new ArrayList<>()).add(el);
             }
         }
+        List<Location> missing = new ArrayList<>();
+        for (LadderRung r : page.getRungs()) {
+            for (LadderElement el : r.allElements()) {
+                if (el.getKind().isBox()) continue;
+                boolean blank = el.getOperand() == null || el.getOperand().isBlank();
+                if (el.getKind() == LadderElement.Kind.ANALOG_COIL) {
+                    blank |= el.getSourceOperand() == null || el.getSourceOperand().isBlank();
+                }
+                if (blank) missing.add(new Location(page.getName(), el.getId(), el.getKind().getDisplayName(), 0));
+            }
+        }
+        if (!missing.isEmpty()) {
+            out.add(new Problem(Severity.ERROR, "Ladder",
+                    missing.size() == 1 ? "A ladder element has no operand." : missing.size() + " ladder elements have no operand.",
+                    missing));
+        }
         for (Map.Entry<String, List<LadderElement>> e : writers.entrySet()) {
             if (e.getValue().size() < 2) continue;
             out.add(new Problem(Severity.WARNING, "Ladder",
-                    e.getValue().size() + " coils write " + e.getKey() + "; only the last rung wins.",
+                    e.getValue().size() + " coils write " + e.getKey() + "; only the last network wins.",
                     e.getValue().stream().map(el -> new Location(page.getName(), el.getId(), e.getKey(), 0)).toList()));
         }
     }
 
     static List<LadderElement> coilsOf(LadderRung r) {
-        List<LadderElement> all = new ArrayList<>(r.getCoils());
-        for (LadderElement el : r.getMainElements()) if (el.getKind().isCoil()) all.add(el);
-        for (LadderBranch br : r.getParallelBranches()) {
-            for (LadderElement el : br.getElements()) if (el.getKind().isCoil()) all.add(el);
-        }
-        return all;
+        return r.coils();
     }
 
     // ------------------------------------------------------------------ parameters and pins

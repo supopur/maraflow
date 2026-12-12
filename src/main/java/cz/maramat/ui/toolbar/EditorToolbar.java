@@ -2,6 +2,7 @@ package cz.maramat.ui.toolbar;
 
 import cz.maramat.model.GraphicElement;
 import cz.maramat.model.IecLanguage;
+import cz.maramat.model.LadderBoxes;
 import cz.maramat.model.LadderElement;
 import cz.maramat.model.PlcThread;
 import cz.maramat.settings.AppSettings;
@@ -72,6 +73,7 @@ public class EditorToolbar extends JToolBar {
         default void onLadderInsertContact(LadderElement.Kind contactKind) {}
         default void onLadderInsertCoil(LadderElement.Kind coilKind) {}
         default void onLadderAddParallelBranch() {}
+        default void onLadderInsertBox(cz.maramat.model.LadderBoxes.Type type) {}
 
         // Safety E-Stop & Hardware Interrupt simulation controls
         default void onEStopToggled(boolean mushroomPressed) {}
@@ -189,81 +191,38 @@ public class EditorToolbar extends JToolBar {
         fbdToolButtons.add(visualButtonBtn);
         add(visualButtonBtn);
 
-        // 3. Ladder (LD) Quick Insert Tools (Directly added to JToolBar)
-        JButton addRungBtn = createActionBtn(VectorIcons.ladderAddRungIcon(), "Insert New Ladder Rung Below");
+        // 3. Ladder favorites, in the TIA Portal order. Each button inserts at the selection,
+        // has a number key, and can be dragged onto a network.
+        addLadderFavorite(VectorIcons.ladderContactIcon(false, ""), "Normally Open Contact   1", "Ladder.Contact.NO",
+                () -> listener.onLadderInsertContact(LadderElement.Kind.NO_CONTACT), new Object[][]{
+                        {"Normally Open Contact", LadderElement.Kind.NO_CONTACT},
+                        {"Rising Edge Contact", LadderElement.Kind.POS_EDGE_CONTACT},
+                        {"Falling Edge Contact", LadderElement.Kind.NEG_EDGE_CONTACT}});
+        addLadderFavorite(VectorIcons.ladderContactIcon(true, ""), "Normally Closed Contact   2", "Ladder.Contact.NC",
+                () -> listener.onLadderInsertContact(LadderElement.Kind.NC_CONTACT), null);
+        addLadderFavorite(VectorIcons.ladderCoilIcon(""), "Coil   3", "Ladder.Coil.NORMAL",
+                () -> listener.onLadderInsertCoil(LadderElement.Kind.NORMAL_COIL), new Object[][]{
+                        {"Coil", LadderElement.Kind.NORMAL_COIL},
+                        {"Negated Coil", LadderElement.Kind.NEGATED_COIL},
+                        {"Set Coil", LadderElement.Kind.SET_COIL},
+                        {"Reset Coil", LadderElement.Kind.RESET_COIL},
+                        {"Rising Edge Coil", LadderElement.Kind.POS_EDGE_COIL},
+                        {"Falling Edge Coil", LadderElement.Kind.NEG_EDGE_COIL},
+                        {"Move", LadderElement.Kind.ANALOG_COIL}});
+        Object[][] boxes = new Object[LadderBoxes.Type.values().length][];
+        for (int i = 0; i < boxes.length; i++) {
+            LadderBoxes.Type t = LadderBoxes.Type.values()[i];
+            boxes[i] = new Object[]{t.title, t};
+        }
+        addLadderFavorite(VectorIcons.ladderBoxIcon("TON"), "Timer or Counter Box   4", "Ladder.Box.TON",
+                () -> listener.onLadderInsertBox(LadderBoxes.Type.TON), boxes);
+        addLadderFavorite(VectorIcons.ladderParallelBranchIcon(), "Open Branch   5", null,
+                listener::onLadderAddParallelBranch, null);
+
+        JButton addRungBtn = createActionBtn(VectorIcons.ladderAddRungIcon(), "Insert Network");
         addRungBtn.addActionListener(e -> listener.onLadderAddRung());
         ladderToolButtons.add(addRungBtn);
         add(addRungBtn);
-
-        JButton noContactBtn = createActionBtn(VectorIcons.ladderContactIcon(false, ""), "Insert Normally Open Contact (--| |--)");
-        noContactBtn.addActionListener(e -> listener.onLadderInsertContact(LadderElement.Kind.NO_CONTACT));
-        ladderToolButtons.add(noContactBtn);
-        add(noContactBtn);
-
-        JButton ncContactBtn = createActionBtn(VectorIcons.ladderContactIcon(true, ""), "Insert Normally Closed Contact (--|/|--)" );
-        ncContactBtn.addActionListener(e -> listener.onLadderInsertContact(LadderElement.Kind.NC_CONTACT));
-        ladderToolButtons.add(ncContactBtn);
-        add(ncContactBtn);
-
-        JButton edgeContactBtn = createActionBtn(VectorIcons.ladderContactIcon(false, "P"), "Insert Rising/Falling Edge Contact (Click for --|P|--, Right-Click for --|N|--)");
-        edgeContactBtn.addActionListener(e -> listener.onLadderInsertContact(LadderElement.Kind.POS_EDGE_CONTACT));
-        edgeContactBtn.addMouseListener(new MouseAdapter() {
-            @Override
-            public void mousePressed(MouseEvent e) {
-                if (SwingUtilities.isRightMouseButton(e)) {
-                    JPopupMenu pm = new JPopupMenu();
-                    JMenuItem pos = new JMenuItem("Rising Edge Contact (--|P|--)");
-                    pos.addActionListener(ev -> listener.onLadderInsertContact(LadderElement.Kind.POS_EDGE_CONTACT));
-                    JMenuItem neg = new JMenuItem("Falling Edge Contact (--|N|--)");
-                    neg.addActionListener(ev -> listener.onLadderInsertContact(LadderElement.Kind.NEG_EDGE_CONTACT));
-                    pm.add(pos);
-                    pm.add(neg);
-                    pm.show(edgeContactBtn, 0, edgeContactBtn.getHeight());
-                }
-            }
-        });
-        ladderToolButtons.add(edgeContactBtn);
-        add(edgeContactBtn);
-
-        JButton branchBtn = createActionBtn(VectorIcons.ladderParallelBranchIcon(), "Add Parallel OR Branch on Selected Rung");
-        branchBtn.addActionListener(e -> listener.onLadderAddParallelBranch());
-        ladderToolButtons.add(branchBtn);
-        add(branchBtn);
-
-        JButton normalCoilBtn = createActionBtn(VectorIcons.ladderCoilIcon(""), "Insert Normal Output Coil (--( )--)");
-        normalCoilBtn.addActionListener(e -> listener.onLadderInsertCoil(LadderElement.Kind.NORMAL_COIL));
-        ladderToolButtons.add(normalCoilBtn);
-        add(normalCoilBtn);
-
-        JButton setResetCoilBtn = createActionBtn(VectorIcons.ladderCoilIcon("S"), "Insert Set/Reset/Negated Coil (Click for --(S)--, Right-Click for Submenu)");
-        setResetCoilBtn.addActionListener(e -> listener.onLadderInsertCoil(LadderElement.Kind.SET_COIL));
-        setResetCoilBtn.addMouseListener(new MouseAdapter() {
-            @Override
-            public void mousePressed(MouseEvent e) {
-                if (SwingUtilities.isRightMouseButton(e)) {
-                    JPopupMenu pm = new JPopupMenu();
-                    for (LadderElement.Kind k : new LadderElement.Kind[]{
-                            LadderElement.Kind.SET_COIL,
-                            LadderElement.Kind.RESET_COIL,
-                            LadderElement.Kind.NEGATED_COIL,
-                            LadderElement.Kind.POS_EDGE_COIL,
-                            LadderElement.Kind.NEG_EDGE_COIL
-                    }) {
-                        JMenuItem item = new JMenuItem(k.getDisplayName() + " (" + k.getSymbolText() + ")");
-                        item.addActionListener(ev -> listener.onLadderInsertCoil(k));
-                        pm.add(item);
-                    }
-                    pm.show(setResetCoilBtn, 0, setResetCoilBtn.getHeight());
-                }
-            }
-        });
-        ladderToolButtons.add(setResetCoilBtn);
-        add(setResetCoilBtn);
-
-        JButton analogCoilBtn = createActionBtn(VectorIcons.ladderAnalogCoilIcon(), "Insert Analog Output / Move Coil (--[AO :=]--, transfers AI/Register/Block output to AO/PWM/Register)");
-        analogCoilBtn.addActionListener(e -> listener.onLadderInsertCoil(LadderElement.Kind.ANALOG_COIL));
-        ladderToolButtons.add(analogCoilBtn);
-        add(analogCoilBtn);
 
         for (JComponent c : ladderToolButtons) {
             c.setVisible(false);
@@ -707,6 +666,60 @@ public class EditorToolbar extends JToolBar {
         b.setToolTipText(tooltip);
         b.setMargin(new Insets(3, 4, 3, 4));
         return b;
+    }
+
+    /**
+     * A favorites button: a click inserts {@code primary}; a right click lists {@code variants}
+     * (label and kind or box type); dragging it onto a network drops {@code libraryId} there.
+     */
+    private void addLadderFavorite(javax.swing.Icon icon, String tip, String libraryId, Runnable primary, Object[][] variants) {
+        JButton btn = createActionBtn(icon, tip);
+        btn.addActionListener(e -> primary.run());
+        btn.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mousePressed(MouseEvent e) {
+                if (variants == null || !(SwingUtilities.isRightMouseButton(e) || e.isPopupTrigger())) return;
+                JPopupMenu pm = new JPopupMenu();
+                for (Object[] v : variants) {
+                    JMenuItem item = new JMenuItem((String) v[0]);
+                    item.addActionListener(ev -> {
+                        if (v[1] instanceof LadderElement.Kind k) {
+                            if (k.isContact()) listener.onLadderInsertContact(k);
+                            else listener.onLadderInsertCoil(k);
+                        } else if (v[1] instanceof LadderBoxes.Type t) {
+                            listener.onLadderInsertBox(t);
+                        }
+                    });
+                    pm.add(item);
+                }
+                pm.show(btn, 0, btn.getHeight());
+            }
+        });
+        if (libraryId != null) {
+            btn.setTransferHandler(new javax.swing.TransferHandler() {
+                @Override
+                public int getSourceActions(JComponent c) {
+                    return COPY;
+                }
+
+                @Override
+                protected java.awt.datatransfer.Transferable createTransferable(JComponent c) {
+                    return new java.awt.datatransfer.StringSelection(libraryId);
+                }
+            });
+            btn.addMouseMotionListener(new MouseAdapter() {
+                @Override
+                public void mouseDragged(MouseEvent e) {
+                    if (SwingUtilities.isLeftMouseButton(e)) {
+                        btn.getModel().setArmed(false);
+                        btn.getModel().setPressed(false);
+                        btn.getTransferHandler().exportAsDrag(btn, e, javax.swing.TransferHandler.COPY);
+                    }
+                }
+            });
+        }
+        ladderToolButtons.add(btn);
+        add(btn);
     }
 
     private JButton createActionBtn(javax.swing.Icon icon, String tooltip) {

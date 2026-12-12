@@ -1,7 +1,7 @@
 package cz.maramat.ui.render;
 
 import cz.maramat.model.IecLanguage;
-import cz.maramat.model.LadderBranch;
+import cz.maramat.model.LadderParallel;
 import cz.maramat.model.LadderElement;
 import cz.maramat.model.LadderRung;
 import cz.maramat.model.Page;
@@ -39,17 +39,15 @@ class LdRendererGoldenTest {
 
         Page page = new Page("LadderGolden", IecLanguage.LD);
         LadderRung r1 = new LadderRung(2, 1, "Start / Stop Motor Latch");
-        r1.getMainElements().add(new LadderElement(LadderElement.Kind.NO_CONTACT, "DI0"));
-        r1.getMainElements().add(new LadderElement(LadderElement.Kind.NC_CONTACT, "DI1"));
-        r1.getCoils().add(new LadderElement(LadderElement.Kind.NORMAL_COIL, "DO0"));
-
-        LadderBranch br = new LadderBranch(0, 1);
-        br.getElements().add(new LadderElement(LadderElement.Kind.NO_CONTACT, "DO0"));
-        r1.getParallelBranches().add(br);
+        r1.add(LadderParallel.of(
+                        java.util.List.of(new LadderElement(LadderElement.Kind.NO_CONTACT, "DI0"),
+                                new LadderElement(LadderElement.Kind.NC_CONTACT, "DI1")),
+                        java.util.List.of(new LadderElement(LadderElement.Kind.NO_CONTACT, "DO0"))),
+                new LadderElement(LadderElement.Kind.NORMAL_COIL, "DO0"));
 
         LadderRung r2 = new LadderRung(2, 2, "Fault Reset");
-        r2.getMainElements().add(new LadderElement(LadderElement.Kind.POS_EDGE_CONTACT, "DI2"));
-        r2.getCoils().add(new LadderElement(LadderElement.Kind.RESET_COIL, "M0"));
+        r2.add(new LadderElement(LadderElement.Kind.POS_EDGE_CONTACT, "DI2"),
+                new LadderElement(LadderElement.Kind.RESET_COIL, "M0"));
 
         page.getRungs().add(r1);
         page.getRungs().add(r2);

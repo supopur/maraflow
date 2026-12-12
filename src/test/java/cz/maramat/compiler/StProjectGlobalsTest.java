@@ -28,12 +28,12 @@ class StProjectGlobalsTest {
         st.setStCode(stCode);
         Page ld = new Page("Logic", IecLanguage.LD);
         LadderRung r = new LadderRung(2, 10, "");
-        r.getMainElements().add(new LadderElement(LadderElement.Kind.NO_CONTACT, "PumpOn"));
-        r.getCoils().add(new LadderElement(LadderElement.Kind.NORMAL_COIL, "DO3"));
+        r.getNetwork().add(new LadderElement(LadderElement.Kind.NO_CONTACT, "PumpOn"));
+        r.getNetwork().add(new LadderElement(LadderElement.Kind.NORMAL_COIL, "DO3"));
         ld.getRungs().add(r);
         LadderRung r2 = new LadderRung(2, 20, "");
-        r2.getMainElements().add(new LadderElement(LadderElement.Kind.NO_CONTACT, "DI1"));
-        r2.getCoils().add(new LadderElement(LadderElement.Kind.NORMAL_COIL, "Latch"));
+        r2.getNetwork().add(new LadderElement(LadderElement.Kind.NO_CONTACT, "DI1"));
+        r2.getNetwork().add(new LadderElement(LadderElement.Kind.NORMAL_COIL, "Latch"));
         ld.getRungs().add(r2);
         p.getPages().add(st);
         p.getPages().add(ld);

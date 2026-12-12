@@ -9,7 +9,7 @@ see: [editor/fbd-canvas, editor/batch-edit, editor/shortcuts]
 
 MaraFlow checks the project while you edit. The toolbar shows the error and warning counts on the right; click them, or choose **Window > Problems**, to open the list.
 
-Double-click a row or press `Enter` to jump to the block, rung or ST line. A row that names several blocks lists each of them in its right-click menu. Blocks with a problem carry a badge on their top right corner; hover it to read the message.
+Double-click a row or press `Enter` to jump to the block, ladder element or ST line. A row that names several blocks lists each of them in its right-click menu. Blocks with a problem carry a badge on their top right corner; hover it to read the message.
 
 Compiling with `F7` adds the same findings to the compile log.
 

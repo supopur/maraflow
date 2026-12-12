@@ -803,15 +803,19 @@ public final class BlockCatalog {
                 3, 2, false, false, 0.06
         ));
         reg(new BlockDefinition(
-                "Ladder.Coil.WRITE_REG", "Ladder (LD)/Registers & Analog", "Write Register", "RegCoil",
-                List.of(enPin(), pin("In", "Register Value", DataType.INT, "1")), List.of(),
+                "Ladder.Coil.ANALOG", "Ladder (LD)/Move", "Move", "MOVE",
+                List.of(enPin(), pin("In", "Source", DataType.INT, "AI0")), List.of(),
                 4, 2, false, true, 0.12
         ));
-        reg(new BlockDefinition(
-                "Ladder.Coil.ANALOG", "Ladder (LD)/Registers & Analog", "Analog Output / Move", "AOCoil",
-                List.of(enPin(), pin("In", "Analog Source", DataType.INT, "AI0")), List.of(),
-                4, 2, false, true, 0.12
-        ));
+        for (String[] box : new String[][]{
+                {"TON", "Timers"}, {"TOF", "Timers"}, {"TP", "Timers"}, {"TONR", "Timers"},
+                {"CTU", "Counters"}, {"CTD", "Counters"}, {"CTUD", "Counters"}}) {
+            reg(new BlockDefinition(
+                    "Ladder.Box." + box[0], "Ladder (LD)/" + box[1], box[0], box[0],
+                    List.of(enPin()), List.of(),
+                    4, 3, false, false, 2.2
+            ));
+        }
     }
 
     public static Map<String, BlockDefinition> getAllDefinitions() {

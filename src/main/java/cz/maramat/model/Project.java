@@ -44,8 +44,8 @@ public class Project {
         Page p1 = new Page("Page 1", this.primaryLanguage);
         if (this.primaryLanguage == IecLanguage.LD) {
             LadderRung r1 = new LadderRung(this.defaultThreadId, 10, "Main Rung 1");
-            r1.getMainElements().add(new LadderElement(LadderElement.Kind.NO_CONTACT, "DI0"));
-            r1.getCoils().add(new LadderElement(LadderElement.Kind.NORMAL_COIL, "DO0"));
+            r1.add(new LadderElement(LadderElement.Kind.NO_CONTACT, "DI0"),
+                    new LadderElement(LadderElement.Kind.NORMAL_COIL, "DO0"));
             p1.getRungs().add(r1);
         } else if (this.primaryLanguage == IecLanguage.ST) {
             p1.setStThreadId(this.defaultThreadId);
@@ -131,55 +131,49 @@ public class Project {
         page1.setName("Main_LD");
         page1.getRungs().clear();
 
-        LadderRung r1 = new LadderRung(2, 10, "Motor Start/Stop Seal-In Latch (DI0=Start, DI1=Stop NC, M0=Seal)");
-        r1.getMainElements().add(new LadderElement(LadderElement.Kind.NO_CONTACT, "DI0"));
-        r1.getMainElements().add(new LadderElement(LadderElement.Kind.NC_CONTACT, "DI1"));
-
-        LadderBranch sealBranch = new LadderBranch(0, 0);
-        sealBranch.getElements().add(new LadderElement(LadderElement.Kind.NO_CONTACT, "M0"));
-        r1.getParallelBranches().add(sealBranch);
-
-        r1.getCoils().add(new LadderElement(LadderElement.Kind.NORMAL_COIL, "M0"));
-        r1.getCoils().add(new LadderElement(LadderElement.Kind.NORMAL_COIL, "DO0"));
+        LadderRung r1 = new LadderRung(2, 10, "Motor start and stop with seal-in");
+        r1.add(LadderParallel.of(
+                        List.of(new LadderElement(LadderElement.Kind.NO_CONTACT, "DI0")),
+                        List.of(new LadderElement(LadderElement.Kind.NO_CONTACT, "M0"))),
+                new LadderElement(LadderElement.Kind.NC_CONTACT, "DI1"),
+                LadderParallel.of(
+                        List.of(new LadderElement(LadderElement.Kind.NORMAL_COIL, "M0")),
+                        List.of(new LadderElement(LadderElement.Kind.NORMAL_COIL, "DO0"))));
         page1.getRungs().add(r1);
 
-        LadderRung r2 = new LadderRung(2, 20, "Cooling Fan Delay Timer (Starts 2000ms after MotorRun M0)");
-        r2.getMainElements().add(new LadderElement(LadderElement.Kind.NO_CONTACT, "M0"));
-
-        BlockDefinition tonDef = BlockCatalog.getById("Main.Timers.Timer");
-        if (tonDef != null) {
-            BlockInstance tonBlock = new BlockInstance(tonDef, "TON_Fan1", 0, 0, 2, 25);
-            tonBlock.getInputs().get(1).setConstantValue("M0");
-            tonBlock.getInputs().get(2).setConstantValue("2000");
-            r2.getMainElements().add(new LadderElement(tonBlock));
-        }
-        r2.getCoils().add(new LadderElement(LadderElement.Kind.NORMAL_COIL, "DO1"));
+        LadderRung r2 = new LadderRung(2, 20, "Cooling fan starts 2 s after the motor");
+        LadderElement fanDelay = LadderBoxes.create(LadderBoxes.Type.TON, p);
+        fanDelay.getBlockInstance().getInputs().get(2).setLadderOperand("2000");
+        r2.add(new LadderElement(LadderElement.Kind.NO_CONTACT, "M0"),
+                fanDelay,
+                new LadderElement(LadderElement.Kind.NORMAL_COIL, "DO1"));
         page1.getRungs().add(r2);
 
-        LadderRung r3 = new LadderRung(2, 30, "Over-Temperature Fault Latch (AI0 > 500 sets HighTempAlarm / DO2, DI2 resets)");
+        LadderRung r3 = new LadderRung(2, 30, "Over-temperature fault latch");
         BlockDefinition gtDef = BlockCatalog.getById("Main.Comparators.GT");
         if (gtDef != null) {
             BlockInstance gtBlock = new BlockInstance(gtDef, "GT_Temp1", 0, 0, 2, 35);
-            gtBlock.getInputs().get(1).setConstantValue("AI0");
-            gtBlock.getInputs().get(2).setConstantValue("500");
-            r3.getMainElements().add(new LadderElement(gtBlock));
+            gtBlock.getInputs().get(1).setLadderOperand("AI0");
+            gtBlock.getInputs().get(2).setLadderOperand("500");
+            r3.add(new LadderElement(gtBlock));
         }
-        r3.getCoils().add(new LadderElement(LadderElement.Kind.SET_COIL, "DO2"));
+        r3.add(new LadderElement(LadderElement.Kind.SET_COIL, "DO2"));
         page1.getRungs().add(r3);
 
-        LadderRung r4 = new LadderRung(2, 40, "Fault Reset Button (DI2 Rising Edge unlatches DO2)");
-        r4.getMainElements().add(new LadderElement(LadderElement.Kind.POS_EDGE_CONTACT, "DI2"));
-        r4.getCoils().add(new LadderElement(LadderElement.Kind.RESET_COIL, "DO2"));
+        LadderRung r4 = new LadderRung(2, 40, "Fault reset");
+        r4.add(new LadderElement(LadderElement.Kind.POS_EDGE_CONTACT, "DI2"),
+                new LadderElement(LadderElement.Kind.RESET_COIL, "DO2"));
         page1.getRungs().add(r4);
 
         // Also add a dedicated !EStop page in Ladder so Mode 2 E-Stop can be tested right away
         Page estopPage = new Page("!EStop", IecLanguage.LD);
         estopPage.setEStopPage(true);
-        LadderRung er1 = new LadderRung(4, 10, "Dedicated E-Stop Handler: Disable Drive DO0, Turn On Fault Beacon DO7");
-        er1.getMainElements().add(new LadderElement(LadderElement.Kind.NO_CONTACT, "TRUE"));
-        er1.getCoils().add(new LadderElement(LadderElement.Kind.RESET_COIL, "DO0"));
-        er1.getCoils().add(new LadderElement(LadderElement.Kind.RESET_COIL, "M0"));
-        er1.getCoils().add(new LadderElement(LadderElement.Kind.NORMAL_COIL, "DO7"));
+        LadderRung er1 = new LadderRung(4, 10, "E-Stop: drive off, fault beacon on");
+        er1.add(new LadderElement(LadderElement.Kind.NO_CONTACT, "TRUE"),
+                LadderParallel.of(
+                        List.of(new LadderElement(LadderElement.Kind.RESET_COIL, "DO0")),
+                        List.of(new LadderElement(LadderElement.Kind.RESET_COIL, "M0")),
+                        List.of(new LadderElement(LadderElement.Kind.NORMAL_COIL, "DO7"))));
         estopPage.getRungs().add(er1);
         p.getPages().add(estopPage);
 
@@ -351,7 +345,7 @@ public class Project {
                 out.putIfAbsent(reg.trim().toUpperCase(java.util.Locale.ROOT), dt);
             }
             for (LadderRung r : page.getRungs()) {
-                for (LadderElement c : r.getCoils()) {
+                for (LadderElement c : r.coils()) {
                     String op = c.getOperand();
                     if (op == null || op.isBlank() || HARDWARE_NAME.matcher(op.trim()).matches()) continue;
                     DataType dt = c.getKind() == LadderElement.Kind.ANALOG_COIL ? DataType.INT : DataType.BOOL;
@@ -382,7 +376,7 @@ public class Project {
                 }
             }
             for (LadderRung r : page.getRungs()) {
-                for (LadderElement c : r.getCoils()) {
+                for (LadderElement c : r.coils()) {
                     if (c.getOperand() != null && !c.getOperand().isBlank()) {
                         set.add(c.getOperand().trim());
                     }

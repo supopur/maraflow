@@ -6,7 +6,6 @@ import cz.maramat.model.BlockInstance;
 import cz.maramat.model.DataType;
 import cz.maramat.model.EStopConfig;
 import cz.maramat.model.IecLanguage;
-import cz.maramat.model.LadderBranch;
 import cz.maramat.model.LadderElement;
 import cz.maramat.model.LadderRung;
 import cz.maramat.model.Page;
@@ -116,7 +115,7 @@ public final class BytecodeCompiler {
                     flashBytes += 8; // Rung header opcode
                     threadUs[tid] += 0.05;
 
-                    for (LadderElement el : rung.getMainElements()) {
+                    for (LadderElement el : rung.allElements()) {
                         if (el.getKind().isContact() || el.getKind().isCoil()) {
                             ladderContactCoilCount++;
                             totalModules++;
@@ -126,29 +125,6 @@ public final class BytecodeCompiler {
                             flashBytes += 6;
                             threadUs[tid] += 0.06;
                         }
-                    }
-                    for (LadderBranch br : rung.getParallelBranches()) {
-                        flashBytes += 4;
-                        for (LadderElement el : br.getElements()) {
-                            if (el.getKind().isContact() || el.getKind().isCoil()) {
-                                ladderContactCoilCount++;
-                                totalModules++;
-                                expandedModules++;
-                                DataType ldType = el.getKind() == LadderElement.Kind.ANALOG_COIL ? DataType.INT : DataType.BOOL;
-                                ramByType.put(ldType, ramByType.get(ldType) + (ldType == DataType.INT ? 4 : 1));
-                                flashBytes += 6;
-                                threadUs[tid] += 0.06;
-                            }
-                        }
-                    }
-                    for (LadderElement coil : rung.getCoils()) {
-                        ladderContactCoilCount++;
-                        totalModules++;
-                        expandedModules++;
-                        DataType ldType = coil.getKind() == LadderElement.Kind.ANALOG_COIL ? DataType.INT : DataType.BOOL;
-                        ramByType.put(ldType, ramByType.get(ldType) + (ldType == DataType.INT ? 4 : 1));
-                        flashBytes += 6;
-                        threadUs[tid] += 0.06;
                     }
                 }
             }

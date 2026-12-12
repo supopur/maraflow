@@ -9,6 +9,7 @@ public class PinInstance {
     private double runtimeValue;
     private boolean negated;
     private String visualLabel;
+    private String ladderOperand;
 
     public PinInstance(String shortName, String fullName, DataType dataType, boolean input, String defaultConstant) {
         setShortName(shortName);
@@ -25,6 +26,7 @@ public class PinInstance {
         p.negated = this.negated;
         p.runtimeValue = this.runtimeValue;
         p.visualLabel = this.visualLabel;
+        p.ladderOperand = this.ladderOperand;
         return p;
     }
 
@@ -86,6 +88,18 @@ public class PinInstance {
                 this.runtimeValue = (this.runtimeValue == 0.0) ? 1.0 : 0.0;
             }
         }
+    }
+
+    /**
+     * Operand of this pin when its block is a box in a ladder network: a tag, a board pin,
+     * a register or a number. Empty when the pin is not connected.
+     */
+    public String getLadderOperand() {
+        return ladderOperand == null ? "" : ladderOperand;
+    }
+
+    public void setLadderOperand(String operand) {
+        this.ladderOperand = operand == null ? "" : operand.trim();
     }
 
     public String getConstantValue() {

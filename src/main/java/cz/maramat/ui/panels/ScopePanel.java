@@ -1233,13 +1233,13 @@ public class ScopePanel extends JPanel {
                 }
             }
             for (LadderRung rung : page.getRungs()) {
-                for (LadderElement el : rung.getMainElements()) {
+                for (LadderElement el : rung.allElements()) {
                     if (el.getKind().isContact() && el.getOperand() != null
                             && seen.add(el.getOperand().toLowerCase(Locale.ROOT))) {
                         out.add(new SignalOption(el.getOperand(), "Contact", "BOOL", page.getName()));
                     }
                 }
-                for (LadderElement coil : rung.getCoils()) {
+                for (LadderElement coil : rung.coils()) {
                     if (coil.getOperand() != null && seen.add(coil.getOperand().toLowerCase(Locale.ROOT))) {
                         boolean analog = coil.getKind() == LadderElement.Kind.ANALOG_COIL;
                         out.add(new SignalOption(coil.getOperand(), analog ? "Analog Coil" : "Coil",

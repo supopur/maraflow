@@ -19,8 +19,10 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import cz.maramat.model.LadderBranch;
+import cz.maramat.model.LadderBoxes;
 import cz.maramat.model.LadderElement;
+import cz.maramat.model.LadderNode;
+import cz.maramat.model.LadderParallel;
 import cz.maramat.model.LadderRung;
 
 // Emits a valid MFLW v1 binary image and SlotSymbolTable for MaraVm (Java & STM32F407).
@@ -1690,66 +1692,38 @@ public final class MflwEmitter {
         for (LadderRung rung : rungs) {
             int tid = Math.clamp(rung.getThreadId(), 1, 5);
             ByteArrayOutputStream out = threadStreams[tid];
-            List<LadderElement> mainEls = rung.getMainElements();
-            int n = mainEls.size();
+            emitLdSeries(out, rung.getNetwork(), getOrAllocConstSlot(DataType.BOOL, "1"));
+        }
+    }
 
-            int[] nodePowerSlots = new int[n + 1];
-            int railSlot = allocSlot(DataType.BOOL);
-            addInitEntry(railSlot, DataType.BOOL, "1");
-            nodePowerSlots[0] = railSlot;
-
-            Map<LadderBranch, Integer> branchOutSlots = new HashMap<>();
-
-            for (int col = 0; col < n; col++) {
-                for (LadderBranch br : rung.getParallelBranches()) {
-                    if (br.getEndColumn() == col - 1 && br.getStartColumn() <= col - 1) {
-                        Integer brOut = branchOutSlots.get(br);
-                        if (brOut != null) {
-                            int merged = allocSlot(DataType.BOOL);
-                            writeWord(out, NativeMaraVm.OP_OR, 2, NativeMaraVm.SLOT_ALWAYS_ENABLED, merged, nodePowerSlots[col]);
-                            writeU16(out, brOut);
-                            writeU16(out, 0);
-                            nodePowerSlots[col] = merged;
-                        }
-                    }
-                }
-                for (LadderBranch br : rung.getParallelBranches()) {
-                    if (br.getStartColumn() == col) {
-                        int brPwr = nodePowerSlots[col];
-                        for (LadderElement bel : br.getElements()) {
-                            brPwr = emitLdSeriesElement(out, bel, brPwr);
-                        }
-                        branchOutSlots.put(br, brPwr);
-                    }
-                }
-                nodePowerSlots[col + 1] = emitLdSeriesElement(out, mainEls.get(col), nodePowerSlots[col]);
-            }
-
-            int finalPower = nodePowerSlots[n];
-            for (LadderBranch br : rung.getParallelBranches()) {
-                if (br.getEndColumn() >= n - 1 && (n == 0 || br.getStartColumn() < n)) {
-                    if (n == 0) {
-                        int brPwr = railSlot;
-                        for (LadderElement bel : br.getElements()) {
-                            brPwr = emitLdSeriesElement(out, bel, brPwr);
-                        }
-                        branchOutSlots.put(br, brPwr);
-                    }
-                    Integer brOut = branchOutSlots.get(br);
-                    if (brOut != null) {
-                        int merged = allocSlot(DataType.BOOL);
-                        writeWord(out, NativeMaraVm.OP_OR, 2, NativeMaraVm.SLOT_ALWAYS_ENABLED, merged, finalPower);
-                        writeU16(out, brOut);
+    /** Emits a series list and returns the slot holding the power that leaves its end. */
+    private int emitLdSeries(ByteArrayOutputStream out, List<LadderNode> series, int powerIn) {
+        int power = powerIn;
+        for (LadderNode node : series) {
+            if (node instanceof LadderParallel par) {
+                int merged = -1;
+                for (List<LadderNode> branch : par.getBranches()) {
+                    int bo = emitLdSeries(out, branch, power);
+                    if (merged < 0) {
+                        merged = bo;
+                    } else {
+                        int or = allocSlot(DataType.BOOL);
+                        writeWord(out, NativeMaraVm.OP_OR, 2, NativeMaraVm.SLOT_ALWAYS_ENABLED, or, merged);
+                        writeU16(out, bo);
                         writeU16(out, 0);
-                        finalPower = merged;
+                        merged = or;
                     }
                 }
-            }
-
-            for (LadderElement coil : rung.getCoils()) {
-                emitLdCoil(out, coil, finalPower);
+                if (merged >= 0) power = merged;
+            } else if (node instanceof LadderElement el) {
+                if (el.getKind().isCoil()) {
+                    emitLdCoil(out, el, power);
+                } else {
+                    power = emitLdSeriesElement(out, el, power);
+                }
             }
         }
+        return power;
     }
 
     private int emitLdSeriesElement(ByteArrayOutputStream out, LadderElement el, int powerInSlot) {
@@ -1772,46 +1746,49 @@ public final class MflwEmitter {
         }
         if (kind == LadderElement.Kind.FUNCTION_BLOCK && el.getBlockInstance() != null) {
             BlockInstance b = el.getBlockInstance();
+            // Box outputs live in named slots, so T1.Q or C1.CV read the same value from any rung or page.
             Map<String, Integer> fbPinSlot = new HashMap<>();
             for (int i = 0; i < b.getOutputs().size(); i++) {
                 PinInstance outPin = b.getOutputs().get(i);
-                int slotId = allocSlot(outPin.getDataType());
+                int slotId = getOrAllocRegSlot(b.getName() + "." + outPin.getShortName(), outPin.getDataType());
                 fbPinSlot.put(b.getId() + ":OUT:" + i, slotId);
-                operandToSlot.putIfAbsent(b.getName() + "." + outPin.getShortName(), slotId);
             }
+            int powerPin = LadderBoxes.powerPinIndex(b);
             List<PinInstance> ins = b.getInputs();
             int[] inSlots = new int[ins.size()];
             for (int i = 0; i < ins.size(); i++) {
                 PinInstance pin = ins.get(i);
-                if (i == 0 && "En".equalsIgnoreCase(pin.getShortName())) {
+                if (i == powerPin) {
                     inSlots[i] = powerInSlot;
+                } else if (LadderBoxes.isEn(pin)) {
+                    inSlots[i] = NativeMaraVm.SLOT_ALWAYS_ENABLED;
                 } else {
-                    inSlots[i] = resolveLdOperandOrConst(out, pin.getConstantValue(), pin.getDataType());
+                    inSlots[i] = resolveLdOperandOrConst(out, pin.getLadderOperand(), pin.getDataType());
                 }
             }
             emitFbdBlockWithInputs(out, b, inSlots, fbPinSlot);
 
             for (int i = 0; i < b.getOutputs().size(); i++) {
                 PinInstance outPin = b.getOutputs().get(i);
-                String targetOp = outPin.getConstantValue();
-                if (targetOp != null && !targetOp.isBlank() && !targetOp.equals("0")) {
+                String targetOp = outPin.getLadderOperand();
+                if (LadderBoxes.hasOutputTarget(targetOp)) {
                     Integer outSlot = fbPinSlot.get(b.getId() + ":OUT:" + i);
                     if (outSlot != null) {
                         emitLdWriteOperand(out, targetOp, outPin.getDataType(), NativeMaraVm.SLOT_ALWAYS_ENABLED, outSlot);
                     }
                 }
             }
-            if (!b.getOutputs().isEmpty() && b.getOutputs().getFirst().getDataType() == DataType.BOOL) {
-                Integer qSlot = fbPinSlot.get(b.getId() + ":OUT:0");
-                if (qSlot != null) {
-                    int outPower = allocSlot(DataType.BOOL);
-                    writeWord(out, NativeMaraVm.OP_AND, 2, NativeMaraVm.SLOT_ALWAYS_ENABLED, outPower, powerInSlot);
-                    writeU16(out, qSlot);
-                    writeU16(out, 0);
-                    return outPower;
-                }
+            int q = LadderBoxes.powerOutIndex(b);
+            if (q < 0) return powerInSlot;
+            int qSlot = fbPinSlot.get(b.getId() + ":OUT:" + q);
+            if (powerPin >= 0 && LadderBoxes.isEn(ins.get(powerPin))) {
+                int outPower = allocSlot(DataType.BOOL);
+                writeWord(out, NativeMaraVm.OP_AND, 2, NativeMaraVm.SLOT_ALWAYS_ENABLED, outPower, powerInSlot);
+                writeU16(out, qSlot);
+                writeU16(out, 0);
+                return outPower;
             }
-            return powerInSlot;
+            return qSlot;
         }
         return powerInSlot;
     }

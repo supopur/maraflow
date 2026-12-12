@@ -4,8 +4,10 @@ import cz.maramat.model.BlockCatalog;
 import cz.maramat.model.BlockDefinition;
 import cz.maramat.model.BlockInstance;
 import cz.maramat.model.GraphicElement;
-import cz.maramat.model.LadderBranch;
+import cz.maramat.model.LadderBoxes;
 import cz.maramat.model.LadderElement;
+import cz.maramat.model.LadderNode;
+import cz.maramat.model.LadderParallel;
 import cz.maramat.model.LadderRung;
 import cz.maramat.model.Page;
 import cz.maramat.model.PinInstance;
@@ -246,34 +248,16 @@ public final class HelpCodeExporter {
             } else {
                 sb.append("rung\n");
             }
-
-            List<String> chain = new ArrayList<>();
-            for (LadderElement el : rung.getMainElements()) {
-                chain.add(formatLdElement(el));
-                if (includeRuntimeValues && el.isEnergizedOut() && el.getOperand() != null && !el.getOperand().isBlank()) {
-                    activeOps.add(el.getOperand() + "=1");
-                }
+            if (!rung.getNetwork().isEmpty()) {
+                sb.append("  ").append(formatLdSeries(rung.getNetwork())).append("\n");
             }
-            for (LadderElement coil : rung.getCoils()) {
-                chain.add(formatLdElement(coil));
-                if (includeRuntimeValues && coil.isEnergizedOut() && coil.getOperand() != null && !coil.getOperand().isBlank()) {
-                    activeOps.add(coil.getOperand() + "=1");
-                }
-            }
-            if (!chain.isEmpty()) {
-                sb.append(String.join(" -> ", chain)).append("\n");
-            }
-
-            for (LadderBranch br : rung.getParallelBranches()) {
-                List<String> brEls = new ArrayList<>();
-                for (LadderElement el : br.getElements()) {
-                    brEls.add(formatLdElement(el));
-                    if (includeRuntimeValues && el.isEnergizedOut() && el.getOperand() != null && !el.getOperand().isBlank()) {
+            if (includeRuntimeValues) {
+                for (LadderElement el : rung.allElements()) {
+                    if (el.isOperandState() && el.getOperand() != null && !el.getOperand().isBlank()
+                            && !el.getKind().isBox()) {
                         activeOps.add(el.getOperand() + "=1");
                     }
                 }
-                sb.append("branch ").append(br.getStartColumn()).append("..").append(br.getEndColumn())
-                  .append(" : ").append(String.join(" -> ", brEls)).append("\n");
             }
         }
 
@@ -284,28 +268,56 @@ public final class HelpCodeExporter {
         return sb.toString();
     }
 
+    /** Writes a series in the syntax {@link LdDiagramRenderer#parse} reads: a -> (b | c) -> d. */
+    public static String formatLdSeries(List<LadderNode> series) {
+        List<String> parts = new ArrayList<>();
+        for (LadderNode n : series) {
+            if (n instanceof LadderParallel par) {
+                List<String> branches = new ArrayList<>();
+                for (List<LadderNode> b : par.getBranches()) branches.add(b.isEmpty() ? "wire" : formatLdSeries(b));
+                parts.add("(" + String.join(" | ", branches) + ")");
+            } else if (n instanceof LadderElement el) {
+                parts.add(formatLdElement(el));
+            }
+        }
+        return String.join(" -> ", parts);
+    }
+
     public static String exportSt(String code) {
         if (code == null) return "```st\n```";
         return "```st\n" + code.stripTrailing() + "\n```";
     }
 
     private static String formatLdElement(LadderElement el) {
-        String prefix = switch (el.getKind()) {
-            case NO_CONTACT -> "NO";
-            case NC_CONTACT -> "NC";
-            case POS_EDGE_CONTACT -> "POS";
-            case NEG_EDGE_CONTACT -> "NEG";
-            case NORMAL_COIL -> "COIL";
-            case NEGATED_COIL -> "NCOIL";
-            case SET_COIL -> "SET";
-            case RESET_COIL -> "RESET";
-            case POS_EDGE_COIL -> "PCOIL";
-            case NEG_EDGE_COIL -> "FCOIL";
-            case ANALOG_COIL -> "AO";
-            case FUNCTION_BLOCK -> "FB";
-        };
         String op = el.getOperand() == null ? "" : el.getOperand().trim();
-        return prefix + "(" + op + ")";
+        return switch (el.getKind()) {
+            case NO_CONTACT -> "no " + op;
+            case NC_CONTACT -> "nc " + op;
+            case POS_EDGE_CONTACT -> "pos " + op;
+            case NEG_EDGE_CONTACT -> "neg " + op;
+            case NORMAL_COIL -> "coil " + op;
+            case NEGATED_COIL -> "ncoil " + op;
+            case SET_COIL -> "set " + op;
+            case RESET_COIL -> "reset " + op;
+            case POS_EDGE_COIL -> "pcoil " + op;
+            case NEG_EDGE_COIL -> "ncoil_f " + op;
+            case ANALOG_COIL -> "move " + el.getSourceOperand() + ":" + op;
+            case FUNCTION_BLOCK -> formatLdBox(el.getBlockInstance());
+        };
+    }
+
+    private static String formatLdBox(BlockInstance b) {
+        if (b == null) return "box";
+        StringBuilder sb = new StringBuilder("box ").append(LadderBoxes.title(b)).append(' ').append(b.getName());
+        for (int i : LadderBoxes.operandInputs(b)) {
+            PinInstance p = b.getInputs().get(i);
+            if (!LadderBoxes.isUnset(p.getLadderOperand())) sb.append(' ').append(p.getShortName()).append('=').append(p.getLadderOperand().trim());
+        }
+        for (int i : LadderBoxes.operandOutputs(b)) {
+            PinInstance p = b.getOutputs().get(i);
+            if (LadderBoxes.hasOutputTarget(p.getLadderOperand())) sb.append(' ').append(p.getShortName()).append('=').append(p.getLadderOperand().trim());
+        }
+        return sb.toString();
     }
 
     private static boolean pinsDifferFromDefault(List<PinInstance> actual, List<BlockDefinition.PinSpec> defaults) {

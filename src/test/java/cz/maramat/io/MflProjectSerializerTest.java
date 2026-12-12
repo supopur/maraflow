@@ -39,8 +39,8 @@ class MflProjectSerializerTest {
 
         Page ld = new Page("MainLd", IecLanguage.LD);
         LadderRung rung = new LadderRung(2, 10, "Start");
-        rung.getMainElements().add(new LadderElement(LadderElement.Kind.NO_CONTACT, "DI0"));
-        rung.getCoils().add(new LadderElement(LadderElement.Kind.NORMAL_COIL, "DO0"));
+        rung.getNetwork().add(new LadderElement(LadderElement.Kind.NO_CONTACT, "DI0"));
+        rung.getNetwork().add(new LadderElement(LadderElement.Kind.NORMAL_COIL, "DO0"));
         ld.getRungs().add(rung);
 
         Page st = new Page("MainSt", IecLanguage.ST);
@@ -71,7 +71,7 @@ class MflProjectSerializerTest {
         Page loadedLd = loaded.getPages().get(1);
         assertEquals(IecLanguage.LD, loadedLd.getLanguage());
         assertEquals(1, loadedLd.getRungs().size());
-        assertEquals("DI0", loadedLd.getRungs().get(0).getMainElements().get(0).getOperand());
+        assertEquals("DI0", loadedLd.getRungs().get(0).allElements().get(0).getOperand());
 
         Page loadedSt = loaded.getPages().get(2);
         assertEquals(IecLanguage.ST, loadedSt.getLanguage());
