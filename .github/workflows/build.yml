@@ -1,0 +1,92 @@
+name: Build Native Packages
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      app_version: ${{ steps.ver.outputs.app_version }}
+    steps:
+      - id: ver
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            echo "app_version=${GITHUB_REF#refs/tags/v}" >> "$GITHUB_OUTPUT"
+          else
+            echo "app_version=1.0.0" >> "$GITHUB_OUTPUT"
+          fi
+
+  linux-appimage:
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Install AppImage dependencies
+        run: sudo apt-get update && sudo apt-get install -y binutils file
+
+      - name: Build Linux AppImage
+        run: chmod +x build-linux.sh && ./build-linux.sh --version "${{ needs.version.outputs.app_version }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MaraFlow-Linux-AppImage
+          path: dist/linux/*.AppImage
+
+  windows-nsis:
+    needs: version
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Ensure NSIS is installed
+        shell: pwsh
+        run: |
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue) -and -not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) {
+            choco install nsis -y
+          }
+
+      - name: Build Windows EXE and NSIS Installer
+        shell: pwsh
+        run: .\build-win.ps1 -AppVersion "${{ needs.version.outputs.app_version }}" -Zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MaraFlow-Windows
+          path: |
+            dist/win/*-Setup.exe
+            dist/win/*.zip
+
+  release:
+    needs: [ version, linux-appimage, windows-nsis ]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: release-artifacts/*

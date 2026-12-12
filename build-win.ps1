@@ -1,5 +1,7 @@
 param(
-    [switch]$Zip
+    [string]$AppVersion = "1.0.0",
+    [switch]$Zip,
+    [switch]$SkipInstaller
 )
 
 $ErrorActionPreference = "Stop"
@@ -7,12 +9,14 @@ $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $ScriptDir
 
 $AppName = "MaraFlow"
-$AppVersion = "1.0.0"
 $MainClass = "cz.maramat.Main"
 $JarName = "Maraflow-1.0-SNAPSHOT.jar"
 $IconPath = Join-Path $ScriptDir "src\main\resources\icons\MaraFlow.ico"
+$NsiScript = Join-Path $ScriptDir "packaging\windows\installer.nsi"
 $DistDir = Join-Path $ScriptDir "dist\win"
 $InputDir = Join-Path $ScriptDir "target\jpackage-input"
+$RuntimeDir = Join-Path $ScriptDir "target\jlink-runtime"
+$Modules = "java.base,java.desktop,java.logging,java.net.http,jdk.crypto.ec"
 
 $MvnCmd = Get-Command mvn -ErrorAction SilentlyContinue
 if (-not $MvnCmd) {
@@ -31,7 +35,7 @@ if (-not $MvnCmd) {
     throw "Maven (mvn) not found on PATH or in IntelliJ IDEA."
 }
 
-Write-Host "==> 1/3: Building shaded JAR with Maven..."
+Write-Host "==> 1/4: Building shaded JAR with Maven..."
 & $MvnCmd clean package -DskipTests
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -39,7 +43,21 @@ if (Test-Path $InputDir) { Remove-Item -Recurse -Force $InputDir }
 New-Item -ItemType Directory -Force -Path $InputDir | Out-Null
 Copy-Item (Join-Path $ScriptDir "target\$JarName") $InputDir
 
-Write-Host "==> 2/3: Packaging $AppName.exe app-image with jpackage..."
+Write-Host "==> 2/4: Creating minimal JRE with jlink ($Modules)..."
+if (Test-Path $RuntimeDir) { Remove-Item -Recurse -Force $RuntimeDir }
+& jlink `
+  --add-modules $Modules `
+  --strip-debug `
+  --no-man-pages `
+  --no-header-files `
+  --compress=zip-6 `
+  --output $RuntimeDir
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+# Remove unused CLI tools from embedded runtime to keep size minimal
+Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path $RuntimeDir "bin\keytool.exe")
+
+Write-Host "==> 3/4: Packaging $AppName.exe app-image with jpackage..."
 $AppOutDir = Join-Path $DistDir $AppName
 if (Test-Path $AppOutDir) { Remove-Item -Recurse -Force $AppOutDir }
 New-Item -ItemType Directory -Force -Path $DistDir | Out-Null
@@ -52,20 +70,56 @@ New-Item -ItemType Directory -Force -Path $DistDir | Out-Null
   --input $InputDir `
   --main-jar $JarName `
   --main-class $MainClass `
+  --runtime-image $RuntimeDir `
   --icon $IconPath `
   --dest $DistDir
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+if (-not $SkipInstaller) {
+    $MakensisCmd = Get-Command makensis -ErrorAction SilentlyContinue
+    if (-not $MakensisCmd) {
+        $NsisCandidates = @(
+            "${env:ProgramFiles(x86)}\NSIS\makensis.exe",
+            "$env:ProgramFiles\NSIS\makensis.exe"
+        )
+        foreach ($Candidate in $NsisCandidates) {
+            if (Test-Path $Candidate) { $MakensisCmd = $Candidate; break }
+        }
+    } else {
+        $MakensisCmd = $MakensisCmd.Source
+    }
+
+    if (-not $MakensisCmd) {
+        throw "NSIS (makensis.exe) not found. Install NSIS or pass -SkipInstaller."
+    }
+
+    Write-Host "==> 4/4: Building NSIS installer with makensis..."
+    $SetupExe = Join-Path $DistDir "$AppName-$AppVersion-Setup.exe"
+    if (Test-Path $SetupExe) { Remove-Item -Force $SetupExe }
+
+    & $MakensisCmd `
+      "/DAPP_NAME=$AppName" `
+      "/DAPP_VERSION=$AppVersion" `
+      "/DSOURCE_DIR=$AppOutDir" `
+      "/DICON_FILE=$IconPath" `
+      "/DOUT_FILE=$SetupExe" `
+      $NsiScript
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    Write-Host "Installer: $SetupExe"
+}
+
 if ($Zip) {
-    Write-Host "==> 3/3: Creating Windows distribution ZIP..."
-    $ZipPath = Join-Path $DistDir "$AppName-Windows-x64.zip"
+    Write-Host "==> Creating portable Windows distribution ZIP..."
+    $ZipPath = Join-Path $DistDir "$AppName-$AppVersion-Windows-x64.zip"
     if (Test-Path $ZipPath) { Remove-Item -Force $ZipPath }
     Compress-Archive -Path $AppOutDir -DestinationPath $ZipPath -CompressionLevel Optimal
     Write-Host "ZIP: $ZipPath"
 }
 
 Write-Host "=========================================================="
-Write-Host "SUCCESS! Windows app-image created:"
-Write-Host "  $AppOutDir\$AppName.exe"
-Write-Host "Right-click $AppName.exe -> Pin to taskbar / Pin to Start."
+Write-Host "SUCCESS! Windows build completed:"
+Write-Host "  App-image: $AppOutDir\$AppName.exe"
+if (-not $SkipInstaller) {
+    Write-Host "  Installer: $DistDir\$AppName-$AppVersion-Setup.exe"
+}
 Write-Host "=========================================================="
