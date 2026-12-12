@@ -19,8 +19,8 @@ public final class AppSettings {
     private static final AppSettings INSTANCE = new AppSettings();
 
     public enum Theme {
-        LIGHT("Light (Classic)"),
-        DARK("Dark (High Contrast)");
+        LIGHT("Light"),
+        DARK("Dark");
 
         private final String displayName;
 
@@ -83,17 +83,52 @@ public final class AppSettings {
     // Help
     private String helpLanguage = "auto"; // "auto", "en", "cs"
 
+    // Navigation: mouse wheel, trackpad and panning
+    private boolean wheelZooms = false;
+    private boolean pinchZoom = true;
+    private boolean zoomToPointer = true;
+    private int zoomSpeedPercent = 100;
+    private int scrollSpeedPercent = 100;
+    private boolean spaceDragPan = true;
+    private boolean middleDragPan = true;
+
+    // General and files
+    private boolean macScreenMenuBar = true;
+    private boolean reopenLastProject = false;
+    private int recentProjectsLimit = 10;
+    private boolean backupOnSave = false;
+    private int undoLimit = 50;
+
+    // Ladder editor
+    private boolean ldEditOperandOnInsert = true;
+    private int ldSuggestionLimit = 40;
+
+    // ST editor text
+    private int stFontSize = 13;
+    private int stIndentWidth = 4;
+
     // Recent Projects
     private final List<String> recentProjectPaths = new ArrayList<>();
 
     private final List<Runnable> listeners = new java.util.concurrent.CopyOnWriteArrayList<>();
 
+    private static final int MAX_RECENT = 30;
+
     private AppSettings() {
-        load();
+        this(true);
+    }
+
+    private AppSettings(boolean load) {
+        if (load) load();
     }
 
     public static AppSettings get() {
         return INSTANCE;
+    }
+
+    /** A fresh instance holding every default value, for showing and restoring defaults. */
+    public static AppSettings defaults() {
+        return new AppSettings(false);
     }
 
     public float getScaleFactor() {
@@ -456,6 +491,77 @@ public final class AppSettings {
         return "cs".equalsIgnoreCase(lang) ? "cs" : "en";
     }
 
+    public boolean isWheelZooms() { return wheelZooms; }
+    public void setWheelZooms(boolean v) { wheelZooms = v; }
+
+    public boolean isPinchZoom() { return pinchZoom; }
+    public void setPinchZoom(boolean v) { pinchZoom = v; }
+
+    public boolean isZoomToPointer() { return zoomToPointer; }
+    public void setZoomToPointer(boolean v) { zoomToPointer = v; }
+
+    public int getZoomSpeedPercent() { return zoomSpeedPercent; }
+    public void setZoomSpeedPercent(int v) { zoomSpeedPercent = Math.clamp(v, 25, 300); }
+
+    public int getScrollSpeedPercent() { return scrollSpeedPercent; }
+    public void setScrollSpeedPercent(int v) { scrollSpeedPercent = Math.clamp(v, 25, 400); }
+
+    public boolean isSpaceDragPan() { return spaceDragPan; }
+    public void setSpaceDragPan(boolean v) { spaceDragPan = v; }
+
+    public boolean isMiddleDragPan() { return middleDragPan; }
+    public void setMiddleDragPan(boolean v) { middleDragPan = v; }
+
+    public boolean isMacScreenMenuBar() { return macScreenMenuBar; }
+    public void setMacScreenMenuBar(boolean v) { macScreenMenuBar = v; }
+
+    public boolean isReopenLastProject() { return reopenLastProject; }
+    public void setReopenLastProject(boolean v) { reopenLastProject = v; }
+
+    public int getRecentProjectsLimit() { return recentProjectsLimit; }
+    public void setRecentProjectsLimit(int v) {
+        recentProjectsLimit = Math.clamp(v, 1, MAX_RECENT);
+        while (recentProjectPaths.size() > recentProjectsLimit) recentProjectPaths.removeLast();
+    }
+
+    public boolean isBackupOnSave() { return backupOnSave; }
+    public void setBackupOnSave(boolean v) { backupOnSave = v; }
+
+    public int getUndoLimit() { return undoLimit; }
+    public void setUndoLimit(int v) { undoLimit = Math.clamp(v, 10, 500); }
+
+    public boolean isLdEditOperandOnInsert() { return ldEditOperandOnInsert; }
+    public void setLdEditOperandOnInsert(boolean v) { ldEditOperandOnInsert = v; }
+
+    public int getLdSuggestionLimit() { return ldSuggestionLimit; }
+    public void setLdSuggestionLimit(int v) { ldSuggestionLimit = Math.clamp(v, 5, 200); }
+
+    public int getStFontSize() { return stFontSize; }
+    public void setStFontSize(int v) { stFontSize = Math.clamp(v, 9, 28); }
+
+    public int getStIndentWidth() { return stIndentWidth; }
+    public void setStIndentWidth(int v) { stIndentWidth = Math.clamp(v, 2, 8); }
+
+    /** Every setting back to its default; recent projects are kept. */
+    public void resetToDefaults() {
+        AppSettings d = new AppSettings(false);
+        theme = d.theme; uiScalePercent = d.uiScalePercent; defaultHeaderColor = d.defaultHeaderColor;
+        antialiasText = d.antialiasText; showGridByDefault = d.showGridByDefault; showExecInfoByDefault = d.showExecInfoByDefault;
+        autoBundleBus = d.autoBundleBus; defaultZoomPercent = d.defaultZoomPercent; defaultSortMode = d.defaultSortMode;
+        defaultThreadId = d.defaultThreadId; scopeHistorySamples = d.scopeHistorySamples;
+        defaultCommMethod = d.defaultCommMethod; rtcDefaultAction = d.rtcDefaultAction; defaultBaudRate = d.defaultBaudRate;
+        defaultSerialPort = d.defaultSerialPort; restSimMode = d.restSimMode;
+        stIntelliSenseEnabled = d.stIntelliSenseEnabled; stAutoPopup = d.stAutoPopup; stPopupDelayMs = d.stPopupDelayMs;
+        stRealtimeDiagnostics = d.stRealtimeDiagnostics; stGutterMarkers = d.stGutterMarkers; stSquigglyUnderlines = d.stSquigglyUnderlines;
+        helpLanguage = d.helpLanguage;
+        wheelZooms = d.wheelZooms; pinchZoom = d.pinchZoom; zoomToPointer = d.zoomToPointer; zoomSpeedPercent = d.zoomSpeedPercent;
+        scrollSpeedPercent = d.scrollSpeedPercent; spaceDragPan = d.spaceDragPan; middleDragPan = d.middleDragPan;
+        macScreenMenuBar = d.macScreenMenuBar; reopenLastProject = d.reopenLastProject; recentProjectsLimit = d.recentProjectsLimit;
+        backupOnSave = d.backupOnSave; undoLimit = d.undoLimit;
+        ldEditOperandOnInsert = d.ldEditOperandOnInsert; ldSuggestionLimit = d.ldSuggestionLimit;
+        stFontSize = d.stFontSize; stIndentWidth = d.stIndentWidth;
+    }
+
     public int getLastUsbStationId() { return lastUsbStationId; }
     public void setLastUsbStationId(int id) { this.lastUsbStationId = Math.clamp(id, 0, 254); }
 
@@ -534,8 +640,24 @@ public final class AppSettings {
             stRealtimeDiagnostics = Boolean.parseBoolean(props.getProperty("stRealtimeDiagnostics", String.valueOf(stRealtimeDiagnostics)));
             stGutterMarkers = Boolean.parseBoolean(props.getProperty("stGutterMarkers", String.valueOf(stGutterMarkers)));
             stSquigglyUnderlines = Boolean.parseBoolean(props.getProperty("stSquigglyUnderlines", String.valueOf(stSquigglyUnderlines)));
+            wheelZooms = bool(props, "wheelZooms", wheelZooms);
+            pinchZoom = bool(props, "pinchZoom", pinchZoom);
+            zoomToPointer = bool(props, "zoomToPointer", zoomToPointer);
+            setZoomSpeedPercent(parseInt(props.getProperty("zoomSpeedPercent"), zoomSpeedPercent));
+            setScrollSpeedPercent(parseInt(props.getProperty("scrollSpeedPercent"), scrollSpeedPercent));
+            spaceDragPan = bool(props, "spaceDragPan", spaceDragPan);
+            middleDragPan = bool(props, "middleDragPan", middleDragPan);
+            macScreenMenuBar = bool(props, "macScreenMenuBar", macScreenMenuBar);
+            reopenLastProject = bool(props, "reopenLastProject", reopenLastProject);
+            recentProjectsLimit = Math.clamp(parseInt(props.getProperty("recentProjectsLimit"), recentProjectsLimit), 1, MAX_RECENT);
+            backupOnSave = bool(props, "backupOnSave", backupOnSave);
+            setUndoLimit(parseInt(props.getProperty("undoLimit"), undoLimit));
+            ldEditOperandOnInsert = bool(props, "ldEditOperandOnInsert", ldEditOperandOnInsert);
+            setLdSuggestionLimit(parseInt(props.getProperty("ldSuggestionLimit"), ldSuggestionLimit));
+            setStFontSize(parseInt(props.getProperty("stFontSize"), stFontSize));
+            setStIndentWidth(parseInt(props.getProperty("stIndentWidth"), stIndentWidth));
             recentProjectPaths.clear();
-            int recCount = Math.clamp(parseInt(props.getProperty("recentProjectCount"), 0), 0, 10);
+            int recCount = Math.clamp(parseInt(props.getProperty("recentProjectCount"), 0), 0, recentProjectsLimit);
             for (int i = 0; i < recCount; i++) {
                 String p = props.getProperty("recentProject." + i);
                 if (p != null && !p.isBlank()) {
@@ -553,7 +675,7 @@ public final class AppSettings {
     public void setRecentProjectPaths(List<String> paths) {
         recentProjectPaths.clear();
         if (paths != null) {
-            for (int i = 0; i < Math.min(10, paths.size()); i++) {
+            for (int i = 0; i < Math.min(recentProjectsLimit, paths.size()); i++) {
                 if (paths.get(i) != null && !paths.get(i).isBlank()) {
                     recentProjectPaths.add(paths.get(i));
                 }
@@ -597,6 +719,22 @@ public final class AppSettings {
         props.setProperty("stGutterMarkers", String.valueOf(stGutterMarkers));
         props.setProperty("stSquigglyUnderlines", String.valueOf(stSquigglyUnderlines));
         props.setProperty("helpLanguage", helpLanguage);
+        props.setProperty("wheelZooms", String.valueOf(wheelZooms));
+        props.setProperty("pinchZoom", String.valueOf(pinchZoom));
+        props.setProperty("zoomToPointer", String.valueOf(zoomToPointer));
+        props.setProperty("zoomSpeedPercent", String.valueOf(zoomSpeedPercent));
+        props.setProperty("scrollSpeedPercent", String.valueOf(scrollSpeedPercent));
+        props.setProperty("spaceDragPan", String.valueOf(spaceDragPan));
+        props.setProperty("middleDragPan", String.valueOf(middleDragPan));
+        props.setProperty("macScreenMenuBar", String.valueOf(macScreenMenuBar));
+        props.setProperty("reopenLastProject", String.valueOf(reopenLastProject));
+        props.setProperty("recentProjectsLimit", String.valueOf(recentProjectsLimit));
+        props.setProperty("backupOnSave", String.valueOf(backupOnSave));
+        props.setProperty("undoLimit", String.valueOf(undoLimit));
+        props.setProperty("ldEditOperandOnInsert", String.valueOf(ldEditOperandOnInsert));
+        props.setProperty("ldSuggestionLimit", String.valueOf(ldSuggestionLimit));
+        props.setProperty("stFontSize", String.valueOf(stFontSize));
+        props.setProperty("stIndentWidth", String.valueOf(stIndentWidth));
         props.setProperty("recentProjectCount", String.valueOf(recentProjectPaths.size()));
         for (int i = 0; i < recentProjectPaths.size(); i++) {
             props.setProperty("recentProject." + i, recentProjectPaths.get(i));
@@ -605,6 +743,11 @@ public final class AppSettings {
             props.store(out, "MaraFlow Application Settings");
         } catch (Exception ignored) {
         }
+    }
+
+    private static boolean bool(java.util.Properties props, String key, boolean def) {
+        String v = props.getProperty(key);
+        return v == null ? def : Boolean.parseBoolean(v.trim());
     }
 
     private static int parseInt(String s, int def) {

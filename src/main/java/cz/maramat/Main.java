@@ -11,6 +11,10 @@ public class Main {
 
     public static void main(String[] args) {
         System.setProperty("apple.awt.application.name", "MaraFlow");
+        if (cz.maramat.ui.input.Platform.MAC) {
+            // Read before the toolkit starts, so a change applies at the next launch.
+            System.setProperty("apple.laf.useScreenMenuBar", String.valueOf(AppSettings.get().isMacScreenMenuBar()));
+        }
         AppIcon.applyDockIcon();
         AppSettings.get().applyLookAndFeel();
 
@@ -18,6 +22,7 @@ public class Main {
             DisplayWakeRepaintFix.install();
             MainWindow window = new MainWindow();
             window.setVisible(true);
+            window.reopenLastProjectIfWanted();
         });
     }
 }

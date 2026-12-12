@@ -33,6 +33,9 @@ import javax.swing.JSpinner;
 import javax.swing.JTextField;
 import javax.swing.JViewport;
 import javax.swing.KeyStroke;
+import cz.maramat.ui.input.CanvasNavigator;
+import cz.maramat.ui.input.Keymap;
+import cz.maramat.ui.input.Platform;
 import javax.swing.SpinnerNumberModel;
 import javax.swing.SwingUtilities;
 import javax.swing.ToolTipManager;
@@ -88,8 +91,11 @@ public class FbdCanvas extends JPanel {
         default void onBlockRenamed(String oldName, String newName) {}
     }
 
-    private static final int[] ZOOM_GRID_SIZES = {5, 7, 8, 10, 12, 15, 20, 30};
-    private int zoomIndex = 3; // Default 100% -> G = 10px
+    /** Grid sizes the zoom commands step through; pinch and wheel zoom stop at any size in between. */
+    private static final int[] ZOOM_GRID_SIZES = {4, 5, 6, 7, 8, 10, 12, 15, 18, 22, 26, 30, 36, 40};
+    private static final int GRID_AT_100 = 10;
+    private int gridPx = Math.clamp(Math.round(GRID_AT_100 * AppSettings.get().getDefaultZoomPercent() / 100f), 4, 40);
+    private CanvasNavigator navigator;
 
     private Project project;
     private int activePageIndex = 0;
@@ -117,6 +123,8 @@ public class FbdCanvas extends JPanel {
 
     // Block / Graphic dragging state
     private boolean draggingSelection = false;
+    private final Set<String> marqueeBaseBlocks = new HashSet<>();
+    private final Set<String> marqueeBaseGraphics = new HashSet<>();
     private Page dragBeforeSnapshot = null;
     private int dragStartMouseGridX;
     private int dragStartMouseGridY;
@@ -166,9 +174,6 @@ public class FbdCanvas extends JPanel {
     private int resizeOrigX1, resizeOrigY1, resizeOrigX2, resizeOrigY2;
 
     // Middle-mouse panning state
-    private boolean panningWithMmb = false;
-    private Point panStartScreenPoint = null;
-    private Point panStartViewPosition = null;
 
     // Inline constant editor JTextField
     private JTextField activeConstantField = null;
@@ -180,10 +185,7 @@ public class FbdCanvas extends JPanel {
     private long lastPopupTimestamp = 0;
 
     private static boolean isCanvasPopupTrigger(MouseEvent e) {
-        return e.isPopupTrigger()
-                || SwingUtilities.isRightMouseButton(e)
-                || (e.isControlDown() && SwingUtilities.isLeftMouseButton(e))
-                || (e.getModifiersEx() & (MouseEvent.BUTTON3_DOWN_MASK | MouseEvent.BUTTON2_DOWN_MASK)) != 0;
+        return Platform.isPopup(e) || (e.getModifiersEx() & MouseEvent.BUTTON3_DOWN_MASK) != 0;
     }
 
     public FbdCanvas(Project project, SimulationEngine simEngine, CanvasEditListener editListener) {
@@ -201,17 +203,19 @@ public class FbdCanvas extends JPanel {
         setupMouseHandlers();
         updateCanvasPreferredSize();
 
-        getInputMap(WHEN_FOCUSED).put(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0), "deselectAll");
-        getActionMap().put("deselectAll", new javax.swing.AbstractAction() {
-            @Override
-            public void actionPerformed(java.awt.event.ActionEvent e) {
-                if (activeConstantField == null && !creatingWire) clearSelection();
-            }
+        Keymap km = Keymap.get();
+        km.bind(this, WHEN_FOCUSED, "fbd.deselect", () -> {
+            if (activeConstantField == null && !creatingWire) clearSelection();
         });
+        java.util.function.BooleanSupplier canNudge = () -> !selectedBlockIds.isEmpty() || !selectedGraphicIds.isEmpty();
+        km.bind(this, WHEN_FOCUSED, "fbd.nudgeLeft", () -> nudgeSelection(-1, 0), canNudge);
+        km.bind(this, WHEN_FOCUSED, "fbd.nudgeRight", () -> nudgeSelection(1, 0), canNudge);
+        km.bind(this, WHEN_FOCUSED, "fbd.nudgeUp", () -> nudgeSelection(0, -1), canNudge);
+        km.bind(this, WHEN_FOCUSED, "fbd.nudgeDown", () -> nudgeSelection(0, 1), canNudge);
     }
 
     public int getGridUnitPx() {
-        return ZOOM_GRID_SIZES[zoomIndex];
+        return gridPx;
     }
 
     public int getZoomPercent() {
@@ -383,25 +387,36 @@ public class FbdCanvas extends JPanel {
     }
 
     public void zoomIn() {
-        if (zoomIndex < ZOOM_GRID_SIZES.length - 1) {
-            zoomIndex++;
-            closeInlineConstantEditor(true);
-            updateCanvasPreferredSize();
-            repaint();
+        for (int g : ZOOM_GRID_SIZES) {
+            if (g > gridPx) {
+                navigator.zoomTo(g / (double) GRID_AT_100);
+                return;
+            }
         }
     }
 
     public void zoomOut() {
-        if (zoomIndex > 0) {
-            zoomIndex--;
-            closeInlineConstantEditor(true);
-            updateCanvasPreferredSize();
-            repaint();
+        for (int i = ZOOM_GRID_SIZES.length - 1; i >= 0; i--) {
+            if (ZOOM_GRID_SIZES[i] < gridPx) {
+                navigator.zoomTo(ZOOM_GRID_SIZES[i] / (double) GRID_AT_100);
+                return;
+            }
         }
     }
 
     public void zoom100() {
-        zoomIndex = 3;
+        navigator.zoomTo(1.0);
+    }
+
+    /** Zoom as a fraction, 1.0 being 100%. */
+    public double getZoom() {
+        return gridPx / (double) GRID_AT_100;
+    }
+
+    private void applyGridPx(int g) {
+        int clamped = Math.clamp(g, ZOOM_GRID_SIZES[0], ZOOM_GRID_SIZES[ZOOM_GRID_SIZES.length - 1]);
+        if (clamped == gridPx) return;
+        gridPx = clamped;
         closeInlineConstantEditor(true);
         updateCanvasPreferredSize();
         repaint();
@@ -422,14 +437,13 @@ public class FbdCanvas extends JPanel {
         if (getParent() instanceof JViewport vp) {
             int vw = vp.getWidth();
             int vh = vp.getHeight();
-            int bestIdx = 0;
-            for (int i = 0; i < ZOOM_GRID_SIZES.length; i++) {
-                int g = ZOOM_GRID_SIZES[i];
+            int best = ZOOM_GRID_SIZES[0];
+            for (int g : ZOOM_GRID_SIZES) {
                 if (maxGx * g <= vw && maxGy * g <= vh) {
-                    bestIdx = i;
+                    best = g;
                 }
             }
-            zoomIndex = bestIdx;
+            applyGridPx(best);
             vp.setViewPosition(new Point(0, 0));
         }
         updateCanvasPreferredSize();
@@ -709,16 +723,8 @@ public class FbdCanvas extends JPanel {
                 requestFocusInWindow();
                 closeInlineConstantEditor(true);
 
-                // Middle Mouse Button Panning
-                if (SwingUtilities.isMiddleMouseButton(e)) {
-                    if (getParent() instanceof JViewport vp) {
-                        panningWithMmb = true;
-                        panStartScreenPoint = e.getLocationOnScreen();
-                        panStartViewPosition = vp.getViewPosition();
-                        setCursor(Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR));
-                    }
-                    return;
-                }
+                if (navigator.mousePressed(e)) return;
+                if (SwingUtilities.isMiddleMouseButton(e)) return;
 
                 Page page = getActivePage();
                 if (page == null) return;
@@ -877,13 +883,14 @@ public class FbdCanvas extends JPanel {
                         return;
                     }
 
-                    boolean ctrlDown = (e.getModifiersEx() & (KeyEvent.CTRL_DOWN_MASK | KeyEvent.META_DOWN_MASK)) != 0;
-                    if (ctrlDown) {
+                    if (Platform.isToggleSelect(e)) {
                         if (selectedBlockIds.contains(hitBlock.getId())) {
                             selectedBlockIds.remove(hitBlock.getId());
                         } else {
                             selectedBlockIds.add(hitBlock.getId());
                         }
+                    } else if (Platform.isExtendSelect(e)) {
+                        selectedBlockIds.add(hitBlock.getId());
                     } else if (!selectedBlockIds.contains(hitBlock.getId())) {
                         selectedBlockIds.clear();
                         selectedGraphicIds.clear();
@@ -926,7 +933,11 @@ public class FbdCanvas extends JPanel {
                         return;
                     }
 
-                    if (!selectedGraphicIds.contains(hitGraphic.getId())) {
+                    if (Platform.isToggleSelect(e)) {
+                        if (!selectedGraphicIds.remove(hitGraphic.getId())) selectedGraphicIds.add(hitGraphic.getId());
+                    } else if (Platform.isExtendSelect(e)) {
+                        selectedGraphicIds.add(hitGraphic.getId());
+                    } else if (!selectedGraphicIds.contains(hitGraphic.getId())) {
                         selectedBlockIds.clear();
                         selectedGraphicIds.clear();
                         selectedWireId = null;
@@ -960,7 +971,12 @@ public class FbdCanvas extends JPanel {
                 }
 
                 // 5. Empty canvas click -> Start Selection Rectangle (Marquee)
-                if ((e.getModifiersEx() & (KeyEvent.CTRL_DOWN_MASK | KeyEvent.META_DOWN_MASK)) == 0) {
+                marqueeBaseBlocks.clear();
+                marqueeBaseGraphics.clear();
+                if (Platform.isAddToSelection(e)) {
+                    marqueeBaseBlocks.addAll(selectedBlockIds);
+                    marqueeBaseGraphics.addAll(selectedGraphicIds);
+                } else {
                     selectedBlockIds.clear();
                     selectedGraphicIds.clear();
                     selectedWireId = null;
@@ -973,17 +989,7 @@ public class FbdCanvas extends JPanel {
 
             @Override
             public void mouseDragged(MouseEvent e) {
-                if (panningWithMmb && getParent() instanceof JViewport vp) {
-                    Point curScreen = e.getLocationOnScreen();
-                    int dx = panStartScreenPoint.x - curScreen.x;
-                    int dy = panStartScreenPoint.y - curScreen.y;
-                    Point newPos = new Point(
-                            Math.max(0, panStartViewPosition.x + dx),
-                            Math.max(0, panStartViewPosition.y + dy)
-                    );
-                    vp.setViewPosition(newPos);
-                    return;
-                }
+                if (navigator.mouseDragged(e)) return;
 
                 Page page = getActivePage();
                 if (page == null) return;
@@ -1080,32 +1086,7 @@ public class FbdCanvas extends JPanel {
 
                 if (draggingSelection) {
                     exitSimOrWatchBeforeStructuralEdit();
-                    // One delta for the whole selection so it moves rigidly and stops together at the page edge.
-                    int dgx = Math.max(gx - dragStartMouseGridX, 1 - dragMinGridX);
-                    int dgy = Math.max(gy - dragStartMouseGridY, 1 - dragMinGridY);
-                    for (BlockInstance b : page.getBlocks()) {
-                        Point init = initialBlockPositions.get(b.getId());
-                        if (init != null) {
-                            b.setGridX(init.x + dgx);
-                            b.setGridY(init.y + dgy);
-                            page.updateWiresForBlock(b);
-                        }
-                    }
-                    for (Map.Entry<Wire, List<Point2D.Double>> en : initialWireRoutes.entrySet()) {
-                        en.getKey().setManualRoute(translated(en.getValue(), dgx, dgy));
-                    }
-                    for (Map.Entry<Bus, List<Point2D.Double>> en : initialBusRoutes.entrySet()) {
-                        List<Point2D.Double> pts = en.getKey().getGridPoints();
-                        pts.clear();
-                        pts.addAll(translated(en.getValue(), dgx, dgy));
-                    }
-                    for (GraphicElement ge : page.getGraphics()) {
-                        Point init = initialGraphicPositions.get(ge.getId());
-                        if (init != null) {
-                            ge.setGridX(init.x + dgx);
-                            ge.setGridY(init.y + dgy);
-                        }
-                    }
+                    applyDragDelta(page, gx - dragStartMouseGridX, gy - dragStartMouseGridY);
                     repaint();
                     return;
                 }
@@ -1119,6 +1100,8 @@ public class FbdCanvas extends JPanel {
 
                     selectedBlockIds.clear();
                     selectedGraphicIds.clear();
+                    selectedBlockIds.addAll(marqueeBaseBlocks);
+                    selectedGraphicIds.addAll(marqueeBaseGraphics);
                     for (BlockInstance b : page.getBlocks()) {
                         Rectangle br = new Rectangle(b.getGridX() * g, b.getGridY() * g, b.getGridWidth() * g, b.getGridHeight() * g);
                         if (marqueePixelRect.intersects(br)) {
@@ -1136,8 +1119,7 @@ public class FbdCanvas extends JPanel {
 
             @Override
             public void mouseReleased(MouseEvent e) {
-                if (panningWithMmb) {
-                    panningWithMmb = false;
+                if (navigator.mouseReleased(e)) {
                     setCursor(currentToolMode == ToolMode.CURSOR
                             ? Cursor.getDefaultCursor()
                             : Cursor.getPredefinedCursor(Cursor.CROSSHAIR_CURSOR));
@@ -1294,35 +1276,8 @@ public class FbdCanvas extends JPanel {
                 }
 
                 if (draggingSelection) {
-                    draggingSelection = false;
-                    boolean moved = false;
-                    for (BlockInstance b : page.getBlocks()) {
-                        Point init = initialBlockPositions.get(b.getId());
-                        if (init != null && (init.x != b.getGridX() || init.y != b.getGridY())) {
-                            moved = true;
-                            break;
-                        }
-                    }
-                    if (!moved) {
-                        for (GraphicElement ge : page.getGraphics()) {
-                            Point init = initialGraphicPositions.get(ge.getId());
-                            if (init != null && (init.x != ge.getGridX() || init.y != ge.getGridY())) {
-                                moved = true;
-                                break;
-                            }
-                        }
-                    }
-                    if (moved) {
-                        editListener.onAfterPageEdit("Move Selection", dragBeforeSnapshot, page);
-                        updateCanvasPreferredSize();
-                    }
-                    initialBlockPositions.clear();
-                    initialGraphicPositions.clear();
-                    initialWireRoutes.clear();
-                    initialBusRoutes.clear();
-                    repaint();
+                    finishDraggingSelection(page);
                 }
-
                 if (marqueePixelRect != null) {
                     marqueePixelRect = null;
                     marqueeStartPixel = null;
@@ -1356,25 +1311,31 @@ public class FbdCanvas extends JPanel {
                 }
             }
 
-            @Override
-            public void mouseWheelMoved(MouseWheelEvent e) {
-                boolean ctrlOrCmd = (e.getModifiersEx() & (KeyEvent.CTRL_DOWN_MASK | KeyEvent.META_DOWN_MASK)) != 0;
-                if (ctrlOrCmd) {
-                    if (e.getWheelRotation() < 0) {
-                        zoomIn();
-                    } else if (e.getWheelRotation() > 0) {
-                        zoomOut();
-                    }
-                    e.consume();
-                } else if (getParent() != null) {
-                    getParent().dispatchEvent(e);
-                }
-            }
         };
 
         addMouseListener(ma);
         addMouseMotionListener(ma);
-        addMouseWheelListener(ma);
+        navigator = CanvasNavigator.install(this, new CanvasNavigator.Zoomable() {
+            @Override
+            public double getZoom() {
+                return FbdCanvas.this.getZoom();
+            }
+
+            @Override
+            public void setZoom(double zoom) {
+                applyGridPx((int) Math.round(zoom * GRID_AT_100));
+            }
+
+            @Override
+            public double minZoom() {
+                return ZOOM_GRID_SIZES[0] / (double) GRID_AT_100;
+            }
+
+            @Override
+            public double maxZoom() {
+                return ZOOM_GRID_SIZES[ZOOM_GRID_SIZES.length - 1] / (double) GRID_AT_100;
+            }
+        });
     }
 
     private List<Wire> findWiresBetweenBlockPair(Page page, String srcBlockId, String dstBlockId) {
@@ -1413,6 +1374,77 @@ public class FbdCanvas extends JPanel {
         item.addActionListener(e -> editListener.onTogglePinOnScope(ref));
         menu.add(item);
         menu.show(this, mx, my);
+    }
+
+    /** Moves the dragged selection by a grid delta from where the drag started; it stops together at the page edge. */
+    private void applyDragDelta(Page page, int rawDx, int rawDy) {
+        int dgx = Math.max(rawDx, 1 - dragMinGridX);
+        int dgy = Math.max(rawDy, 1 - dragMinGridY);
+        for (BlockInstance b : page.getBlocks()) {
+            Point init = initialBlockPositions.get(b.getId());
+            if (init != null) {
+                b.setGridX(init.x + dgx);
+                b.setGridY(init.y + dgy);
+                page.updateWiresForBlock(b);
+            }
+        }
+        for (Map.Entry<Wire, List<Point2D.Double>> en : initialWireRoutes.entrySet()) {
+            en.getKey().setManualRoute(translated(en.getValue(), dgx, dgy));
+        }
+        for (Map.Entry<Bus, List<Point2D.Double>> en : initialBusRoutes.entrySet()) {
+            List<Point2D.Double> pts = en.getKey().getGridPoints();
+            pts.clear();
+            pts.addAll(translated(en.getValue(), dgx, dgy));
+        }
+        for (GraphicElement ge : page.getGraphics()) {
+            Point init = initialGraphicPositions.get(ge.getId());
+            if (init != null) {
+                ge.setGridX(init.x + dgx);
+                ge.setGridY(init.y + dgy);
+            }
+        }
+    }
+
+    /** Ends a move: records one undo step when anything moved. */
+    private void finishDraggingSelection(Page page) {
+        draggingSelection = false;
+        boolean moved = false;
+        for (BlockInstance b : page.getBlocks()) {
+            Point init = initialBlockPositions.get(b.getId());
+            if (init != null && (init.x != b.getGridX() || init.y != b.getGridY())) {
+                moved = true;
+                break;
+            }
+        }
+        if (!moved) {
+            for (GraphicElement ge : page.getGraphics()) {
+                Point init = initialGraphicPositions.get(ge.getId());
+                if (init != null && (init.x != ge.getGridX() || init.y != ge.getGridY())) {
+                    moved = true;
+                    break;
+                }
+            }
+        }
+        if (moved) {
+            editListener.onAfterPageEdit("Move Selection", dragBeforeSnapshot, page);
+            updateCanvasPreferredSize();
+        }
+        initialBlockPositions.clear();
+        initialGraphicPositions.clear();
+        initialWireRoutes.clear();
+        initialBusRoutes.clear();
+        repaint();
+    }
+
+    /** Moves the selection by whole grid steps from the keyboard. */
+    private void nudgeSelection(int dx, int dy) {
+        Page page = getActivePage();
+        if (page == null || activeConstantField != null || creatingWire) return;
+        if (selectedBlockIds.isEmpty() && selectedGraphicIds.isEmpty()) return;
+        if (simEngine.isShowingLiveOutputs()) return;
+        startDraggingSelection(page, 0, 0);
+        applyDragDelta(page, dx, dy);
+        finishDraggingSelection(page);
     }
 
     private void startDraggingSelection(Page page, int gx, int gy) {
@@ -1657,7 +1689,7 @@ public class FbdCanvas extends JPanel {
         menu.addSeparator();
 
         JMenuItem dupItem = new JMenuItem("Duplicate");
-        dupItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_D, menuMask()));
+        dupItem.setAccelerator(Keymap.get().primary("edit.duplicate"));
         dupItem.addActionListener(e -> {
             exitSimOrWatchBeforeStructuralEdit();
             duplicateSelection();
@@ -1665,7 +1697,7 @@ public class FbdCanvas extends JPanel {
         menu.add(dupItem);
 
         JMenuItem delItem = new JMenuItem("Delete");
-        delItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_BACK_SPACE, 0));
+        delItem.setAccelerator(Keymap.get().primary("edit.delete"));
         delItem.addActionListener(e -> {
             exitSimOrWatchBeforeStructuralEdit();
             Page before = page.copy();
@@ -1811,7 +1843,7 @@ public class FbdCanvas extends JPanel {
         menu.addSeparator();
 
         JMenuItem dupItem = new JMenuItem("Duplicate");
-        dupItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_D, menuMask()));
+        dupItem.setAccelerator(Keymap.get().primary("edit.duplicate"));
         dupItem.setEnabled(!lockedInSim);
         dupItem.addActionListener(e -> {
             if (isVisualButtonLockedInLiveMode(elem)) return;
@@ -1821,7 +1853,7 @@ public class FbdCanvas extends JPanel {
         menu.add(dupItem);
 
         JMenuItem delItem = new JMenuItem("Delete");
-        delItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_BACK_SPACE, 0));
+        delItem.setAccelerator(Keymap.get().primary("edit.delete"));
         delItem.setEnabled(!lockedInSim);
         delItem.addActionListener(e -> {
             if (isVisualButtonLockedInLiveMode(elem)) return;
@@ -1882,25 +1914,25 @@ public class FbdCanvas extends JPanel {
         boolean hasSelection = hasBlocks || !selectedGraphicIds.isEmpty() || selectedWireId != null;
 
         JMenuItem cutItem = new JMenuItem("Cut");
-        cutItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_X, mask));
+        cutItem.setAccelerator(Keymap.get().primary("edit.cut"));
         cutItem.setEnabled(hasSelection);
         cutItem.addActionListener(e -> cutSelection());
         menu.add(cutItem);
 
         JMenuItem copyItem = new JMenuItem("Copy");
-        copyItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_C, mask));
+        copyItem.setAccelerator(Keymap.get().primary("edit.copy"));
         copyItem.setEnabled(hasBlocks || !selectedGraphicIds.isEmpty());
         copyItem.addActionListener(e -> copySelection());
         menu.add(copyItem);
 
         JMenuItem pasteItem = new JMenuItem("Paste");
-        pasteItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_V, mask));
+        pasteItem.setAccelerator(Keymap.get().primary("edit.paste"));
         pasteItem.setEnabled(canPaste());
         pasteItem.addActionListener(e -> pasteClipboard());
         menu.add(pasteItem);
 
         JMenuItem dupItem = new JMenuItem("Duplicate");
-        dupItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_D, mask));
+        dupItem.setAccelerator(Keymap.get().primary("edit.duplicate"));
         dupItem.setEnabled(hasBlocks || !selectedGraphicIds.isEmpty());
         dupItem.addActionListener(e -> {
             exitSimOrWatchBeforeStructuralEdit();
@@ -1909,7 +1941,7 @@ public class FbdCanvas extends JPanel {
         menu.add(dupItem);
 
         JMenuItem delItem = new JMenuItem("Delete");
-        delItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_BACK_SPACE, 0));
+        delItem.setAccelerator(Keymap.get().primary("edit.delete"));
         delItem.setEnabled(hasSelection);
         delItem.addActionListener(e -> deleteSelection());
         menu.add(delItem);
@@ -1919,18 +1951,18 @@ public class FbdCanvas extends JPanel {
         menu.addSeparator();
 
         JMenuItem selAllItem = new JMenuItem("Select All");
-        selAllItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_A, mask));
+        selAllItem.setAccelerator(Keymap.get().primary("edit.selectAll"));
         selAllItem.addActionListener(e -> selectAll());
         menu.add(selAllItem);
 
         JMenuItem deselItem = new JMenuItem("Deselect");
-        deselItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0));
+        deselItem.setAccelerator(Keymap.get().primary("fbd.deselect"));
         deselItem.setEnabled(hasSelection);
         deselItem.addActionListener(e -> clearSelection());
         menu.add(deselItem);
 
         JMenuItem findItem = new JMenuItem("Find Block...");
-        findItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_F, mask));
+        findItem.setAccelerator(Keymap.get().primary("edit.find"));
         findItem.addActionListener(e -> editListener.onTriggerFind());
         menu.add(findItem);
 
@@ -1965,7 +1997,7 @@ public class FbdCanvas extends JPanel {
         JMenu edit = new JMenu(sel.isEmpty() ? "Edit Blocks" : "Edit Selected (" + sel.size() + ")");
 
         JMenuItem blocksItem = new JMenuItem("Blocks...");
-        blocksItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_E, menuMask()));
+        blocksItem.setAccelerator(Keymap.get().primary("edit.editBlocks"));
         blocksItem.addActionListener(e -> openBatchEditor(BatchEditDialog.TAB_BLOCKS));
         edit.add(blocksItem);
 

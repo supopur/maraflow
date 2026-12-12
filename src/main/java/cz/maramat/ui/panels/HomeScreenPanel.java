@@ -75,7 +75,7 @@ public class HomeScreenPanel extends JPanel {
         // Top Action Bar
         topBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 6));
 
-        JButton newProjBtn = createCompactButton("New Project... (Ctrl+N)");
+        JButton newProjBtn = createCompactButton("New Project...");
         newProjBtn.addActionListener(e -> listener.onNewProjectWizard(IecLanguage.FBD));
 
         JButton newLdBtn = createCompactButton("New Ladder (LD) Project...");
@@ -84,7 +84,7 @@ public class HomeScreenPanel extends JPanel {
         JButton newStBtn = createCompactButton("New Structured Text (ST)...");
         newStBtn.addActionListener(e -> listener.onNewProjectWizard(IecLanguage.ST));
 
-        JButton openBtn = createCompactButton("Open Project... (Ctrl+O)");
+        JButton openBtn = createCompactButton("Open Project...");
         openBtn.addActionListener(e -> listener.onOpenProjectDialog());
 
         topBar.add(newProjBtn);

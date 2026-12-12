@@ -16,6 +16,9 @@ import cz.maramat.model.PinInstance;
 import cz.maramat.model.PlcThread;
 import cz.maramat.model.Project;
 import cz.maramat.settings.AppSettings;
+import cz.maramat.ui.input.CanvasNavigator;
+import cz.maramat.ui.input.Keymap;
+import cz.maramat.ui.input.Platform;
 import cz.maramat.sim.SimulationEngine;
 import cz.maramat.ui.AppFonts;
 import cz.maramat.ui.render.LdRenderer;
@@ -99,7 +102,10 @@ public class LadderCanvas extends JPanel {
     private final SimulationEngine simEngine;
     private final FbdCanvas.CanvasEditListener editListener;
 
-    private double zoom = 1.0;
+    private static final double MIN_ZOOM = 0.35;
+    private static final double MAX_ZOOM = 3.0;
+    private double zoom = Math.clamp(AppSettings.get().getDefaultZoomPercent() / 100.0, MIN_ZOOM, MAX_ZOOM);
+    private CanvasNavigator navigator;
     private boolean showExecutionInfo = true;
 
     private int selectedRung = 0;
@@ -112,8 +118,6 @@ public class LadderCanvas extends JPanel {
     private LdRenderer.NodeBox pressNode;
     private Point pressPoint;
     private boolean dragging;
-    private Point panStartScreen;
-    private Point panStartView;
     private long lastPopupTime;
 
     private JTextField editField;
@@ -133,9 +137,7 @@ public class LadderCanvas extends JPanel {
     private static final Pattern IDENT = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
 
     private static boolean isPopupTrigger(MouseEvent e) {
-        return e.isPopupTrigger()
-                || SwingUtilities.isRightMouseButton(e)
-                || (e.isControlDown() && SwingUtilities.isLeftMouseButton(e));
+        return Platform.isPopup(e);
     }
 
     public LadderCanvas(Project project, SimulationEngine simEngine, FbdCanvas.CanvasEditListener editListener) {
@@ -327,7 +329,7 @@ public class LadderCanvas extends JPanel {
         LadderEdit.insert(at.series(), at.index(), node);
         selectOnly(node, page.getRungs().indexOf(at.rung()));
         commitEdit(action, before);
-        if (editOperand && node instanceof LadderElement el) {
+        if (editOperand && AppSettings.get().isLdEditOperandOnInsert() && node instanceof LadderElement el) {
             int pin = el.getKind().isBox() ? -999 : (el.getKind() == LadderElement.Kind.ANALOG_COIL ? LdRenderer.PIN_SOURCE : LdRenderer.PIN_OPERAND);
             if (pin != -999) startEdit(el, pin);
         }
@@ -683,11 +685,8 @@ public class LadderCanvas extends JPanel {
             @Override
             public void mousePressed(MouseEvent e) {
                 requestFocusInWindow();
-                if (SwingUtilities.isMiddleMouseButton(e)) {
-                    panStartScreen = e.getLocationOnScreen();
-                    if (getParent() instanceof JViewport vp) panStartView = vp.getViewPosition();
-                    return;
-                }
+                if (navigator.mousePressed(e)) return;
+                if (SwingUtilities.isMiddleMouseButton(e)) return;
                 if (isPopupTrigger(e)) {
                     lastPopupTime = System.currentTimeMillis();
                     showPopup(e);
@@ -752,12 +751,7 @@ public class LadderCanvas extends JPanel {
 
             @Override
             public void mouseDragged(MouseEvent e) {
-                if (panStartScreen != null && panStartView != null && getParent() instanceof JViewport vp) {
-                    int dx = panStartScreen.x - e.getLocationOnScreen().x;
-                    int dy = panStartScreen.y - e.getLocationOnScreen().y;
-                    vp.setViewPosition(new Point(Math.max(0, panStartView.x + dx), Math.max(0, panStartView.y + dy)));
-                    return;
-                }
+                if (navigator.mouseDragged(e)) return;
                 if (pressNode == null || pressPoint == null || isLive()) return;
                 Point p = logical(e.getPoint());
                 if (!dragging && p.distance(pressPoint) < 6) return;
@@ -770,10 +764,9 @@ public class LadderCanvas extends JPanel {
 
             @Override
             public void mouseReleased(MouseEvent e) {
-                panStartScreen = null;
-                panStartView = null;
+                if (navigator.mouseReleased(e)) return;
                 if (dragging && pressNode != null && dropSlot != null) {
-                    moveNode(pressNode.node(), dropSlot, e.isAltDown());
+                    moveNode(pressNode.node(), dropSlot, Platform.isCopyDrag(e));
                 }
                 dragging = false;
                 pressNode = null;
@@ -792,20 +785,30 @@ public class LadderCanvas extends JPanel {
                 setCursor(hand ? Cursor.getPredefinedCursor(Cursor.HAND_CURSOR) : Cursor.getDefaultCursor());
             }
 
-            @Override
-            public void mouseWheelMoved(MouseWheelEvent e) {
-                if (e.isControlDown() || e.isMetaDown()) {
-                    if (e.getWheelRotation() < 0) zoomIn();
-                    else zoomOut();
-                    e.consume();
-                } else if (getParent() != null) {
-                    getParent().dispatchEvent(SwingUtilities.convertMouseEvent(LadderCanvas.this, e, getParent()));
-                }
-            }
         };
         addMouseListener(ma);
         addMouseMotionListener(ma);
-        addMouseWheelListener(ma);
+        navigator = CanvasNavigator.install(this, new CanvasNavigator.Zoomable() {
+            @Override
+            public double getZoom() {
+                return zoom;
+            }
+
+            @Override
+            public void setZoom(double z) {
+                applyZoom(z);
+            }
+
+            @Override
+            public double minZoom() {
+                return MIN_ZOOM;
+            }
+
+            @Override
+            public double maxZoom() {
+                return MAX_ZOOM;
+            }
+        });
     }
 
     private void pressSelect(LdRenderer.NodeBox nb, MouseEvent e) {
@@ -819,6 +822,14 @@ public class LadderCanvas extends JPanel {
                 selected.addAll(nb.series().subList(lo, hi + 1));
                 return;
             }
+        }
+        if (Platform.isToggleSelect(e) && nb.rungIndex() == selectedRung) {
+            selectedSlot = null;
+            if (!selected.remove(nb.node())) {
+                selected.add(nb.node());
+                anchor = nb.node();
+            }
+            return;
         }
         if (selected.contains(nb.node()) && selected.size() > 1) return;
         selectOnly(nb.node(), nb.rungIndex());
@@ -1051,7 +1062,7 @@ public class LadderCanvas extends JPanel {
             hideSuggestions();
             return;
         }
-        List<LadderOperands.Suggestion> items = LadderOperands.suggest(project, editField.getText(), editNeed, 40);
+        List<LadderOperands.Suggestion> items = LadderOperands.suggest(project, editField.getText(), editNeed, AppSettings.get().getLdSuggestionLimit());
         if (items.isEmpty()) {
             hideSuggestions();
             return;
@@ -1277,32 +1288,28 @@ public class LadderCanvas extends JPanel {
     // =====================================================================
 
     private void installKeys() {
-        bind("1", () -> insertContactOnSelectedRung(LadderElement.Kind.NO_CONTACT));
-        bind("2", () -> insertContactOnSelectedRung(LadderElement.Kind.NC_CONTACT));
-        bind("3", () -> insertCoilOnSelectedRung(LadderElement.Kind.NORMAL_COIL));
-        bind("4", () -> insertBox(LadderBoxes.Type.TON));
-        bind("5", this::addParallelBranchOnSelectedRung);
-        bind("ENTER", this::editSelectedOperand);
-        bind("F2", this::editSelectedOperand);
-        bind("DELETE", this::deleteSelection);
-        bind("ESCAPE", () -> {
+        bind("ld.no", () -> insertContactOnSelectedRung(LadderElement.Kind.NO_CONTACT));
+        bind("ld.nc", () -> insertContactOnSelectedRung(LadderElement.Kind.NC_CONTACT));
+        bind("ld.coil", () -> insertCoilOnSelectedRung(LadderElement.Kind.NORMAL_COIL));
+        bind("ld.box", () -> insertBox(LadderBoxes.Type.TON));
+        bind("ld.branch", this::addParallelBranchOnSelectedRung);
+        bind("ld.network", this::addNewRungBelowSelected);
+        bind("ld.edit", this::editSelectedOperand);
+        bind("ld.deselect", () -> {
             clearSelection();
             repaint();
         });
-        bind("LEFT", () -> step(-1));
-        bind("RIGHT", () -> step(1));
-        bind("UP", () -> stepNetwork(-1));
-        bind("DOWN", () -> stepNetwork(1));
+        bind("ld.prev", () -> step(-1));
+        bind("ld.next", () -> step(1));
+        bind("ld.prevNetwork", () -> stepNetwork(-1));
+        bind("ld.nextNetwork", () -> stepNetwork(1));
+        bind("ld.moveUp", () -> moveSelectedRung(-1));
+        bind("ld.moveDown", () -> moveSelectedRung(1));
     }
 
-    private void bind(String key, Runnable r) {
-        KeyStroke ks = KeyStroke.getKeyStroke(key);
-        getInputMap(JComponent.WHEN_FOCUSED).put(ks, "ld." + key);
-        getActionMap().put("ld." + key, new AbstractAction() {
-            @Override
-            public void actionPerformed(ActionEvent e) {
-                if (editField == null) r.run();
-            }
+    private void bind(String command, Runnable r) {
+        Keymap.get().bind(this, JComponent.WHEN_FOCUSED, command, () -> {
+            if (editField == null) r.run();
         });
     }
 
@@ -1595,28 +1602,35 @@ public class LadderCanvas extends JPanel {
     // =====================================================================
 
     public void zoomIn() {
-        setZoom(zoom * 1.15);
+        navigator.zoomTo(zoom * 1.15);
     }
 
     public void zoomOut() {
-        setZoom(zoom / 1.15);
+        navigator.zoomTo(zoom / 1.15);
     }
 
     public void zoom100() {
-        setZoom(1.0);
+        navigator.zoomTo(1.0);
+    }
+
+    public double getZoom() {
+        return zoom;
     }
 
     public void fitToScreen() {
         if (getParent() instanceof JViewport vp && layout.width > 0) {
-            setZoom(Math.clamp(vp.getWidth() / (double) (layout.width + 20), 0.35, 1.6));
+            applyZoom(Math.clamp(vp.getWidth() / (double) (layout.width + 20), MIN_ZOOM, 1.6));
+            vp.setViewPosition(new Point(0, 0));
         } else {
-            setZoom(1.0);
+            applyZoom(1.0);
         }
     }
 
-    private void setZoom(double z) {
+    private void applyZoom(double z) {
+        double nz = Math.clamp(z, MIN_ZOOM, MAX_ZOOM);
+        if (nz == zoom) return;
         cancelEdit();
-        zoom = Math.clamp(z, 0.35, 3.0);
+        zoom = nz;
         refreshLayout();
         revalidate();
         repaint();

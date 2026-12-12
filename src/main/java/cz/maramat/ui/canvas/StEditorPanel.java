@@ -35,6 +35,7 @@ import javax.swing.JTextField;
 import javax.swing.JTextPane;
 import javax.swing.JWindow;
 import javax.swing.KeyStroke;
+import cz.maramat.ui.input.Keymap;
 import javax.swing.ListCellRenderer;
 import javax.swing.ListSelectionModel;
 import javax.swing.SwingConstants;
@@ -173,6 +174,8 @@ public class StEditorPanel extends JPanel {
     private boolean suppressEvents = false;
     private boolean highlighting = false;
     private final UndoManager stUndoManager = new UndoManager();
+    /** Collects the edits of one line operation, such as commenting lines, into one undo step. */
+    private javax.swing.undo.CompoundEdit groupEdit;
     private final Timer highlightDebounce;
 
     private final Style styleDefault;
@@ -240,68 +243,23 @@ public class StEditorPanel extends JPanel {
 
         doc.addUndoableEditListener(e -> {
             if (!suppressEvents && !highlighting) {
-                stUndoManager.addEdit(e.getEdit());
+                if (groupEdit != null) groupEdit.addEdit(e.getEdit());
+                else stUndoManager.addEdit(e.getEdit());
             }
         });
 
-        int menuMask = Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx();
-        Action undoAction = new AbstractAction() {
-            @Override
-            public void actionPerformed(ActionEvent e) {
-                undo();
-            }
-        };
-        Action redoAction = new AbstractAction() {
-            @Override
-            public void actionPerformed(ActionEvent e) {
-                redo();
-            }
-        };
-        codePane.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_Z, menuMask), "stUndo");
-        codePane.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_Z, KeyEvent.CTRL_DOWN_MASK), "stUndo");
-        codePane.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_Z, KeyEvent.META_DOWN_MASK), "stUndo");
-        codePane.getActionMap().put("stUndo", undoAction);
-
-        codePane.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_Z, menuMask | InputEvent.SHIFT_DOWN_MASK), "stRedo");
-        codePane.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_Z, KeyEvent.CTRL_DOWN_MASK | InputEvent.SHIFT_DOWN_MASK), "stRedo");
-        codePane.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_Z, KeyEvent.META_DOWN_MASK | InputEvent.SHIFT_DOWN_MASK), "stRedo");
-        codePane.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_Y, menuMask), "stRedo");
-        codePane.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_Y, KeyEvent.CTRL_DOWN_MASK), "stRedo");
-        codePane.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_Y, KeyEvent.META_DOWN_MASK), "stRedo");
-        codePane.getActionMap().put("stRedo", redoAction);
-        Action openFindAction = new AbstractAction() {
-            @Override
-            public void actionPerformed(ActionEvent e) {
-                openFindBar(false);
-            }
-        };
-        Action openReplaceAction = new AbstractAction() {
-            @Override
-            public void actionPerformed(ActionEvent e) {
-                openFindBar(true);
-            }
-        };
-
-        Action formatAction = new AbstractAction() {
-            @Override
-            public void actionPerformed(ActionEvent e) {
-                actionFormatCode();
-            }
-        };
-
-        codePane.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_F, menuMask), "find");
-        codePane.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_F, KeyEvent.CTRL_DOWN_MASK), "find");
-        codePane.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_F, KeyEvent.META_DOWN_MASK), "find");
-        codePane.getActionMap().put("find", openFindAction);
-
-        codePane.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_H, menuMask), "replace");
-        codePane.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_H, KeyEvent.CTRL_DOWN_MASK), "replace");
-        codePane.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_H, KeyEvent.META_DOWN_MASK), "replace");
-        codePane.getActionMap().put("replace", openReplaceAction);
-
-        codePane.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_F, menuMask | KeyEvent.SHIFT_DOWN_MASK), "format");
-        codePane.getInputMap().put(KeyStroke.getKeyStroke(KeyEvent.VK_F, KeyEvent.ALT_DOWN_MASK | KeyEvent.SHIFT_DOWN_MASK), "format");
-        codePane.getActionMap().put("format", formatAction);
+        Keymap km = Keymap.get();
+        km.bind(codePane, JComponent.WHEN_FOCUSED, "edit.undo", this::undo);
+        km.bind(codePane, JComponent.WHEN_FOCUSED, "edit.redo", this::redo);
+        km.bind(codePane, JComponent.WHEN_FOCUSED, "edit.find", () -> openFindBar(false));
+        km.bind(codePane, JComponent.WHEN_FOCUSED, "st.replace", () -> openFindBar(true));
+        km.bind(codePane, JComponent.WHEN_FOCUSED, "st.format", this::actionFormatCode);
+        km.bind(codePane, JComponent.WHEN_FOCUSED, "st.complete", this::triggerCompletion);
+        km.bind(codePane, JComponent.WHEN_FOCUSED, "st.comment", this::toggleLineComments);
+        km.bind(codePane, JComponent.WHEN_FOCUSED, "st.declaration", () -> {
+            String token = extractTokenAtOffset(codePane.getText(), codePane.getCaretPosition());
+            if (token != null && !token.isBlank()) jumpToDeclaration(token.trim());
+        });
 
         completionDebounce.setRepeats(false);
         // Close suggestions whenever the editor stops being visible (tab switch ST -> FBD/LD) or loses focus
@@ -376,9 +334,9 @@ public class StEditorPanel extends JPanel {
                     return;
                 }
 
-                // Manual trigger: Ctrl+Space or Alt+Space (NOT Cmd+Space on Mac)
-                if (e.getKeyCode() == KeyEvent.VK_SPACE && (e.isControlDown() || e.isAltDown())) {
-                    triggerCompletion();
+                if (e.getKeyCode() == KeyEvent.VK_TAB && !e.isControlDown() && !e.isMetaDown() && !e.isAltDown()) {
+                    if (e.isShiftDown()) outdentLines();
+                    else indentAtCaret();
                     e.consume();
                 }
             }
@@ -429,10 +387,7 @@ public class StEditorPanel extends JPanel {
             }
         });
 
-        getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(KeyStroke.getKeyStroke(KeyEvent.VK_F, menuMask), "find");
-        getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(KeyStroke.getKeyStroke(KeyEvent.VK_F, KeyEvent.CTRL_DOWN_MASK), "find");
-        getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(KeyStroke.getKeyStroke(KeyEvent.VK_F, KeyEvent.META_DOWN_MASK), "find");
-        getActionMap().put("find", openFindAction);
+        km.bind(this, JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT, "edit.find", () -> openFindBar(false));
 
         setupDropTarget();
         setPage(project, page);
@@ -590,11 +545,13 @@ public class StEditorPanel extends JPanel {
         checkBtn.addActionListener(e -> validateStCode());
         snippetPanel.add(checkBtn);
 
-        JButton formatBtn = createBarButton("Format", "Auto-format and indent ST code (Shift+Alt+F)");
+        JButton formatBtn = createBarButton("Format", null);
+        Keymap.get().tooltip(formatBtn, "Format the code", "st.format");
         formatBtn.addActionListener(e -> actionFormatCode());
         snippetPanel.add(formatBtn);
 
-        JButton findBtn = createBarButton("Find... (Cmd+F)", "Find & Replace in ST code (Cmd+F / Ctrl+F)");
+        JButton findBtn = createBarButton("Find...", null);
+        Keymap.get().tooltip(findBtn, "Find and replace", "edit.find");
         findBtn.addActionListener(e -> openFindBar(false));
         snippetPanel.add(findBtn);
 
@@ -602,7 +559,15 @@ public class StEditorPanel extends JPanel {
 
         codePanel.add(codeBar, BorderLayout.NORTH);
 
-        codePane.setFont(AppFonts.canvasMono(13f));
+        codePane.setFont(AppFonts.canvasMono(AppSettings.get().getStFontSize()));
+        AppSettings.get().addChangeListener(() -> {
+            float size = AppSettings.get().getStFontSize();
+            if (codePane.getFont().getSize2D() != size) {
+                codePane.setFont(AppFonts.canvasMono(size));
+                gutter.revalidate();
+                gutter.repaint();
+            }
+        });
         boolean dark = AppSettings.get().isDarkMode();
         codePane.setBackground(dark ? new Color(0x1B, 0x1D, 0x21) : Color.WHITE);
         codePane.setForeground(dark ? new Color(0xF5, 0xF7, 0xFA) : new Color(0x14, 0x18, 0x1F));
@@ -712,7 +677,7 @@ public class StEditorPanel extends JPanel {
 
         JButton prevBtn = new JButton("▲");
         prevBtn.setMargin(new Insets(1, 4, 1, 4));
-        prevBtn.setToolTipText("Previous Match (Shift+Enter)");
+        prevBtn.setToolTipText("Previous Match   " + cz.maramat.ui.input.Platform.text(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, KeyEvent.SHIFT_DOWN_MASK)));
         prevBtn.addActionListener(e -> findPrev());
         topRow.add(prevBtn);
 
@@ -1520,8 +1485,97 @@ public class StEditorPanel extends JPanel {
         if (comment >= 0) code = code.substring(0, comment);
         code = code.replaceAll("\\(\\*.*?\\*\\)", "");
         // CASE labels such as "1:" or "ELSE" open a level too, but a declaration "x : INT;" does not.
-        if (INDENT_AFTER.matcher(code).find() || CASE_LABEL.matcher(code).matches()) indent += "    ";
+        if (INDENT_AFTER.matcher(code).find() || CASE_LABEL.matcher(code).matches()) indent += indentUnit();
         codePane.replaceSelection("\n" + indent);
+    }
+
+    private static String indentUnit() {
+        return " ".repeat(AppSettings.get().getStIndentWidth());
+    }
+
+    /** Tab: indents the selected lines, or inserts spaces up to the next indent stop. */
+    private void indentAtCaret() {
+        int selStart = codePane.getSelectionStart();
+        int selEnd = codePane.getSelectionEnd();
+        String text = codePane.getText();
+        if (selStart != selEnd && text.substring(selStart, selEnd).contains("\n")) {
+            editSelectedLines(line -> indentUnit() + line);
+            return;
+        }
+        int lineStart = text.lastIndexOf('\n', Math.max(0, selStart - 1)) + 1;
+        if (selStart == 0) lineStart = 0;
+        int col = selStart - lineStart;
+        int w = AppSettings.get().getStIndentWidth();
+        codePane.replaceSelection(" ".repeat(w - (col % w)));
+    }
+
+    /** Shift+Tab: removes one indent level from the selected lines. */
+    private void outdentLines() {
+        int w = AppSettings.get().getStIndentWidth();
+        editSelectedLines(line -> {
+            int n = 0;
+            while (n < w && n < line.length() && line.charAt(n) == ' ') n++;
+            if (n == 0 && !line.isEmpty() && line.charAt(0) == '\t') n = 1;
+            return line.substring(n);
+        });
+    }
+
+    /** Comments the selected lines with //, or uncomments them when all of them are comments. */
+    private void toggleLineComments() {
+        String text = codePane.getText();
+        int[] range = selectedLineRange(text);
+        boolean allCommented = true;
+        for (String line : text.substring(range[0], range[1]).split("\n", -1)) {
+            if (!line.isBlank() && !line.stripLeading().startsWith("//")) {
+                allCommented = false;
+                break;
+            }
+        }
+        boolean uncomment = allCommented;
+        editSelectedLines(line -> {
+            if (line.isBlank()) return line;
+            int ws = line.length() - line.stripLeading().length();
+            if (uncomment) {
+                String rest = line.substring(ws + 2);
+                return line.substring(0, ws) + (rest.startsWith(" ") ? rest.substring(1) : rest);
+            }
+            return line.substring(0, ws) + "// " + line.substring(ws);
+        });
+    }
+
+    /** Start and end offsets of the whole lines the selection touches. */
+    private int[] selectedLineRange(String text) {
+        int a = codePane.getSelectionStart();
+        int b = codePane.getSelectionEnd();
+        if (b > a && text.charAt(b - 1) == '\n') b--;
+        int start = a == 0 ? 0 : text.lastIndexOf('\n', a - 1) + 1;
+        int end = text.indexOf('\n', b);
+        if (end < 0) end = text.length();
+        return new int[]{start, end};
+    }
+
+    /** Rewrites every line the selection touches as one undo step and keeps those lines selected. */
+    private void editSelectedLines(java.util.function.UnaryOperator<String> edit) {
+        String text = codePane.getText();
+        int[] range = selectedLineRange(text);
+        String[] lines = text.substring(range[0], range[1]).split("\n", -1);
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < lines.length; i++) {
+            if (i > 0) sb.append('\n');
+            sb.append(edit.apply(lines[i]));
+        }
+        String out = sb.toString();
+        if (out.equals(text.substring(range[0], range[1]))) return;
+        groupEdit = new javax.swing.undo.CompoundEdit();
+        try {
+            codePane.select(range[0], range[1]);
+            codePane.replaceSelection(out);
+        } finally {
+            groupEdit.end();
+            stUndoManager.addEdit(groupEdit);
+            groupEdit = null;
+        }
+        codePane.select(range[0], range[0] + out.length());
     }
 
     /** True inside comments, strings and numbers, where suggestions only get in the way. */

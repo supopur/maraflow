@@ -96,6 +96,10 @@
                                 <transformer implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
                                 <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
                                     <mainClass>cz.maramat.Main</mainClass>
+                                    <manifestEntries>
+                                        <!-- trackpad pinch on macOS goes through this java.desktop package -->
+                                        <Add-Exports>java.desktop/com.apple.eawt.event</Add-Exports>
+                                    </manifestEntries>
                                 </transformer>
                             </transformers>
                         </configuration>
@@ -143,6 +147,7 @@
                                         <argument>--input</argument><argument>${project.build.directory}</argument>
                                         <argument>--main-jar</argument><argument>${project.build.finalName}.jar</argument>
                                         <argument>--main-class</argument><argument>cz.maramat.Main</argument>
+                                        <argument>--java-options</argument><argument>--add-exports=java.desktop/com.apple.eawt.event=ALL-UNNAMED</argument>
                                         <argument>--icon</argument><argument>${app.icon}</argument>
                                         <argument>--dest</argument><argument>${project.build.directory}/dist</argument>
                                     </arguments>

@@ -193,14 +193,14 @@ public class EditorToolbar extends JToolBar {
 
         // 3. Ladder favorites, in the TIA Portal order. Each button inserts at the selection,
         // has a number key, and can be dragged onto a network.
-        addLadderFavorite(VectorIcons.ladderContactIcon(false, ""), "Normally Open Contact   1", "Ladder.Contact.NO",
+        addLadderFavorite(VectorIcons.ladderContactIcon(false, ""), "Normally Open Contact", "ld.no", "Ladder.Contact.NO",
                 () -> listener.onLadderInsertContact(LadderElement.Kind.NO_CONTACT), new Object[][]{
                         {"Normally Open Contact", LadderElement.Kind.NO_CONTACT},
                         {"Rising Edge Contact", LadderElement.Kind.POS_EDGE_CONTACT},
                         {"Falling Edge Contact", LadderElement.Kind.NEG_EDGE_CONTACT}});
-        addLadderFavorite(VectorIcons.ladderContactIcon(true, ""), "Normally Closed Contact   2", "Ladder.Contact.NC",
+        addLadderFavorite(VectorIcons.ladderContactIcon(true, ""), "Normally Closed Contact", "ld.nc", "Ladder.Contact.NC",
                 () -> listener.onLadderInsertContact(LadderElement.Kind.NC_CONTACT), null);
-        addLadderFavorite(VectorIcons.ladderCoilIcon(""), "Coil   3", "Ladder.Coil.NORMAL",
+        addLadderFavorite(VectorIcons.ladderCoilIcon(""), "Coil", "ld.coil", "Ladder.Coil.NORMAL",
                 () -> listener.onLadderInsertCoil(LadderElement.Kind.NORMAL_COIL), new Object[][]{
                         {"Coil", LadderElement.Kind.NORMAL_COIL},
                         {"Negated Coil", LadderElement.Kind.NEGATED_COIL},
@@ -214,12 +214,13 @@ public class EditorToolbar extends JToolBar {
             LadderBoxes.Type t = LadderBoxes.Type.values()[i];
             boxes[i] = new Object[]{t.title, t};
         }
-        addLadderFavorite(VectorIcons.ladderBoxIcon("TON"), "Timer or Counter Box   4", "Ladder.Box.TON",
+        addLadderFavorite(VectorIcons.ladderBoxIcon("TON"), "Timer or Counter Box", "ld.box", "Ladder.Box.TON",
                 () -> listener.onLadderInsertBox(LadderBoxes.Type.TON), boxes);
-        addLadderFavorite(VectorIcons.ladderParallelBranchIcon(), "Open Branch   5", null,
+        addLadderFavorite(VectorIcons.ladderParallelBranchIcon(), "Open Branch", "ld.branch", null,
                 listener::onLadderAddParallelBranch, null);
 
         JButton addRungBtn = createActionBtn(VectorIcons.ladderAddRungIcon(), "Insert Network");
+        shortcutTooltip(addRungBtn, "Insert Network", "ld.network");
         addRungBtn.addActionListener(e -> listener.onLadderAddRung());
         ladderToolButtons.add(addRungBtn);
         add(addRungBtn);
@@ -231,7 +232,8 @@ public class EditorToolbar extends JToolBar {
         addToolbarSplitter();
 
         // 7. Undo + 50-op dropdown
-        undoMainBtn = createActionBtn(VectorIcons.undoIcon(), "Undo (Ctrl+Z)");
+        undoMainBtn = createActionBtn(VectorIcons.undoIcon(), "Undo");
+        shortcutTooltip(undoMainBtn, "Undo", "edit.undo");
         undoMainBtn.addActionListener(e -> listener.onUndoSteps(1));
         add(undoMainBtn);
 
@@ -242,7 +244,8 @@ public class EditorToolbar extends JToolBar {
         add(Box.createHorizontalStrut(2));
 
         // 8. Redo + 50-op dropdown
-        redoMainBtn = createActionBtn(VectorIcons.redoIcon(), "Redo (Ctrl+Y)");
+        redoMainBtn = createActionBtn(VectorIcons.redoIcon(), "Redo");
+        shortcutTooltip(redoMainBtn, "Redo", "edit.redo");
         redoMainBtn.addActionListener(e -> listener.onRedoSteps(1));
         add(redoMainBtn);
 
@@ -405,7 +408,8 @@ public class EditorToolbar extends JToolBar {
         addToolbarSplitter();
 
         // 11. Hardware PLC Options: Compile, Upload, Watch, Unit/PLC Config
-        JButton compileBtn = createActionBtn(VectorIcons.compileIcon(), "Compile Program into Bytecode (F7)");
+        JButton compileBtn = createActionBtn(VectorIcons.compileIcon(), "Compile");
+        shortcutTooltip(compileBtn, "Compile", "project.compile");
         compileBtn.addActionListener(e -> listener.onCompile());
         add(compileBtn);
 
@@ -672,8 +676,13 @@ public class EditorToolbar extends JToolBar {
      * A favorites button: a click inserts {@code primary}; a right click lists {@code variants}
      * (label and kind or box type); dragging it onto a network drops {@code libraryId} there.
      */
-    private void addLadderFavorite(javax.swing.Icon icon, String tip, String libraryId, Runnable primary, Object[][] variants) {
-        JButton btn = createActionBtn(icon, tip);
+    private static void shortcutTooltip(JComponent c, String name, String command) {
+        cz.maramat.ui.input.Keymap.get().tooltip(c, name, command);
+    }
+
+    private void addLadderFavorite(javax.swing.Icon icon, String name, String command, String libraryId, Runnable primary, Object[][] variants) {
+        JButton btn = createActionBtn(icon, name);
+        shortcutTooltip(btn, name, command);
         btn.addActionListener(e -> primary.run());
         btn.addMouseListener(new MouseAdapter() {
             @Override

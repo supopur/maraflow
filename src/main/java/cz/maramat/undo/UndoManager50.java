@@ -10,6 +10,11 @@ import java.util.List;
 public class UndoManager50 {
     public static final int MAX_HISTORY = 50;
 
+    /** Undo steps kept, as set in the settings. */
+    private static int limit() {
+        return cz.maramat.settings.AppSettings.get().getUndoLimit();
+    }
+
     /** One page before and after an action. */
     public record PageChange(int pageIndex, Page before, Page after) {}
 
@@ -40,7 +45,7 @@ public class UndoManager50 {
     private final List<Runnable> changeListeners = new java.util.concurrent.CopyOnWriteArrayList<>();
 
     public void recordPageAction(String actionName, int pageIndex, Page beforeState, Page afterState) {
-        if (undoStack.size() >= MAX_HISTORY) {
+        while (!undoStack.isEmpty() && undoStack.size() >= limit()) {
             undoStack.removeLast();
         }
         undoStack.addFirst(new HistoryEntry(actionName, pageIndex, beforeState.copy(), afterState.copy()));
@@ -54,7 +59,7 @@ public class UndoManager50 {
      */
     public void recordProjectAction(String actionName, List<PageChange> changes, Runnable undoExtra, Runnable redoExtra) {
         if (changes.isEmpty() && undoExtra == null) return;
-        if (undoStack.size() >= MAX_HISTORY) {
+        while (!undoStack.isEmpty() && undoStack.size() >= limit()) {
             undoStack.removeLast();
         }
         List<PageChange> copies = new ArrayList<>();
@@ -94,7 +99,7 @@ public class UndoManager50 {
         for (int i = 0; i < steps; i++) {
             HistoryEntry entry = undoStack.removeFirst();
             entry.apply(projectPages, true);
-            if (redoStack.size() >= MAX_HISTORY) {
+            while (!redoStack.isEmpty() && redoStack.size() >= limit()) {
                 redoStack.removeLast();
             }
             redoStack.addFirst(entry);
@@ -113,7 +118,7 @@ public class UndoManager50 {
         for (int i = 0; i < steps; i++) {
             HistoryEntry entry = redoStack.removeFirst();
             entry.apply(projectPages, false);
-            if (undoStack.size() >= MAX_HISTORY) {
+            while (!undoStack.isEmpty() && undoStack.size() >= limit()) {
                 undoStack.removeLast();
             }
             undoStack.addFirst(entry);

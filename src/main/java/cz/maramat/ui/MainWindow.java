@@ -22,6 +22,8 @@ import cz.maramat.sim.BlockSorter.OrderSortMode;
 import cz.maramat.sim.SimulationEngine;
 import cz.maramat.sim.SimulatorBridgeServer;
 import cz.maramat.ui.canvas.FbdCanvas;
+import cz.maramat.ui.input.Keymap;
+import cz.maramat.ui.input.Platform;
 import cz.maramat.ui.canvas.FloatingPageWindow;
 import cz.maramat.ui.canvas.LadderCanvas;
 import cz.maramat.ui.canvas.PageTabBar;
@@ -89,6 +91,7 @@ public class MainWindow extends JFrame {
     private Project project;
     private boolean projectOpen = false;
     private final UndoManager50 undoManager = new UndoManager50();
+    private EditorToolbar.ToolbarListener toolbarListener;
     private final SimulationEngine simEngine;
     private final SimulatorBridgeServer simBridgeServer;
 
@@ -236,7 +239,8 @@ public class MainWindow extends JFrame {
         libraryDock.setPreferredSize(new Dimension(215, 0));
 
         // 2. Build Main FBD + Ladder (LD) + Structured Text (ST) Editor Section (Center)
-        editorToolbar = new EditorToolbar(undoManager, createToolbarListener());
+        toolbarListener = createToolbarListener();
+        editorToolbar = new EditorToolbar(undoManager, toolbarListener);
         FbdCanvas.CanvasEditListener editListener = createCanvasEditListener();
         fbdCanvas = new FbdCanvas(project, simEngine, editListener);
         ladderCanvas = new LadderCanvas(project, simEngine, editListener);
@@ -393,7 +397,7 @@ public class MainWindow extends JFrame {
 
         // 5. Top Menu Bar & Keybindings
         setJMenuBar(buildMenuBar());
-        installGlobalCanvasKeybindings();
+        installDesktopHandlers();
         updateBottomDockLayout();
 
         // Show Homescreen on initial startup
@@ -599,20 +603,48 @@ public class MainWindow extends JFrame {
     // Top Menu Bar (File, Edit, View, Project, Communication, Options, Window, Help)
     // =========================================================================
 
+    /** True when macOS shows the menus at the top of the screen, with Quit, Settings and About in the app menu. */
+    private static boolean macAppMenu() {
+        return Platform.MAC && Boolean.getBoolean("apple.laf.useScreenMenuBar");
+    }
+
+    private void installDesktopHandlers() {
+        if (!java.awt.Desktop.isDesktopSupported()) return;
+        java.awt.Desktop d = java.awt.Desktop.getDesktop();
+        if (d.isSupported(java.awt.Desktop.Action.APP_QUIT_HANDLER)) {
+            d.setQuitHandler((e, response) -> {
+                attemptExitApplication();
+                response.cancelQuit();
+            });
+        }
+        if (d.isSupported(java.awt.Desktop.Action.APP_PREFERENCES)) d.setPreferencesHandler(e -> actionOpenSettings());
+        if (d.isSupported(java.awt.Desktop.Action.APP_ABOUT)) d.setAboutHandler(e -> showAbout());
+    }
+
+    private void showAbout() {
+        JOptionPane.showMessageDialog(this,
+                "Maraflow V" + Project.VERSION + "\nFBD, Ladder and Structured Text PLC IDE\nTarget: STM32F407, FreeRTOS bytecode VM",
+                "About Maraflow", JOptionPane.INFORMATION_MESSAGE);
+    }
+
+    /** Puts a menu item under the keymap: its shortcut shows on the item and follows the settings. */
+    private void km(JMenuItem item, String id) {
+        Keymap.get().bindMenu(getRootPane(), item, id);
+    }
+
     private JMenuBar buildMenuBar() {
-        int menuMask = Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx();
         JMenuBar bar = new JMenuBar();
         bar.setBorder(BorderFactory.createMatteBorder(0, 0, 1, 0, new Color(0xB8, 0xB8, 0xB8)));
 
         // 1. File
         JMenu fileMenu = new JMenu("File");
         JMenuItem newItem = new JMenuItem("New Project...");
-        newItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_N, menuMask));
+        km(newItem, "file.new");
         newItem.addActionListener(e -> actionNewProjectWizard(IecLanguage.FBD));
         fileMenu.add(newItem);
 
         JMenuItem openItem = new JMenuItem("Open Project...");
-        openItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_O, menuMask));
+        km(openItem, "file.open");
         openItem.addActionListener(e -> actionOpenProject());
         fileMenu.add(openItem);
 
@@ -623,63 +655,66 @@ public class MainWindow extends JFrame {
         fileMenu.addSeparator();
 
         JMenuItem saveItem = new JMenuItem("Save");
-        saveItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_S, menuMask));
+        km(saveItem, "file.save");
         saveItem.addActionListener(e -> actionSaveProject(false));
         fileMenu.add(saveItem);
 
         JMenuItem saveAsItem = new JMenuItem("Save As...");
-        saveAsItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_S, menuMask | KeyEvent.SHIFT_DOWN_MASK));
+        km(saveAsItem, "file.saveAs");
         saveAsItem.addActionListener(e -> actionSaveProject(true));
         fileMenu.add(saveAsItem);
 
         fileMenu.addSeparator();
 
         JMenuItem importPageItem = new JMenuItem("Import Page / Macro...");
+        km(importPageItem, "file.import");
         importPageItem.addActionListener(e -> actionImportPageOrMacro());
         fileMenu.add(importPageItem);
 
         JMenuItem exportPdfItem = new JMenuItem("Export Project to PDF...");
+        km(exportPdfItem, "file.exportPdf");
         exportPdfItem.addActionListener(e -> actionExportPdf());
         fileMenu.add(exportPdfItem);
 
         JMenuItem exportSvgItem = new JMenuItem("Export All Pages to SVG...");
+        km(exportSvgItem, "file.exportSvg");
         exportSvgItem.addActionListener(e -> actionExportAllSvg());
         fileMenu.add(exportSvgItem);
 
         JMenuItem exportPngItem = new JMenuItem("Export All Pages to PNG...");
+        km(exportPngItem, "file.exportPng");
         exportPngItem.addActionListener(e -> actionExportAllPng());
         fileMenu.add(exportPngItem);
 
         fileMenu.addSeparator();
 
-        JMenuItem closeProjItem = new JMenuItem("Close Project (Return to Homescreen)");
+        JMenuItem closeProjItem = new JMenuItem("Close Project");
+        km(closeProjItem, "file.close");
         closeProjItem.addActionListener(e -> showHomeScreen());
         fileMenu.add(closeProjItem);
 
         JMenuItem exitItem = new JMenuItem("Exit");
+        km(exitItem, "file.exit");
         exitItem.addActionListener(e -> attemptExitApplication());
-        fileMenu.add(exitItem);
+        if (!macAppMenu()) fileMenu.add(exitItem);
         bar.add(fileMenu);
 
         // 2. Edit
         JMenu editMenu = new JMenu("Edit");
         JMenuItem undoItem = new JMenuItem("Undo");
-        undoItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_Z, menuMask));
+        km(undoItem, "edit.undo");
         undoItem.addActionListener(e -> performUndo(1));
         editMenu.add(undoItem);
 
         JMenuItem redoItem = new JMenuItem("Redo");
-        redoItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_Y, menuMask));
+        km(redoItem, "edit.redo");
         redoItem.addActionListener(e -> performRedo(1));
         editMenu.add(redoItem);
-        getRootPane().registerKeyboardAction(e -> performRedo(1),
-                KeyStroke.getKeyStroke(KeyEvent.VK_Z, menuMask | java.awt.event.InputEvent.SHIFT_DOWN_MASK),
-                javax.swing.JComponent.WHEN_IN_FOCUSED_WINDOW);
 
         editMenu.addSeparator();
 
         JMenuItem cutItem = new JMenuItem("Cut");
-        cutItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_X, menuMask));
+        km(cutItem, "edit.cut");
         cutItem.addActionListener(e -> {
             if (isActivePageSt()) stEditorPanel.cutEditorSelection();
             else if (isActivePageLadder()) ladderCanvas.cutSelection();
@@ -688,7 +723,7 @@ public class MainWindow extends JFrame {
         editMenu.add(cutItem);
 
         JMenuItem copyItem = new JMenuItem("Copy");
-        copyItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_C, menuMask));
+        km(copyItem, "edit.copy");
         copyItem.addActionListener(e -> {
             if (isActivePageSt()) stEditorPanel.copyEditorSelection();
             else if (isActivePageLadder()) ladderCanvas.copySelection();
@@ -697,7 +732,7 @@ public class MainWindow extends JFrame {
         editMenu.add(copyItem);
 
         JMenuItem pasteItem = new JMenuItem("Paste");
-        pasteItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_V, menuMask));
+        km(pasteItem, "edit.paste");
         pasteItem.addActionListener(e -> {
             if (isActivePageSt()) stEditorPanel.pasteEditorSelection();
             else if (isActivePageLadder()) ladderCanvas.pasteClipboard();
@@ -706,7 +741,7 @@ public class MainWindow extends JFrame {
         editMenu.add(pasteItem);
 
         JMenuItem dupItem = new JMenuItem("Duplicate");
-        dupItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_D, menuMask));
+        km(dupItem, "edit.duplicate");
         dupItem.addActionListener(e -> {
             if (isActivePageLadder()) {
                 ladderCanvas.duplicateSelectedRung();
@@ -717,7 +752,7 @@ public class MainWindow extends JFrame {
         editMenu.add(dupItem);
 
         JMenuItem delItem = new JMenuItem("Delete");
-        delItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_BACK_SPACE, 0));
+        km(delItem, "edit.delete");
         delItem.addActionListener(e -> {
             if (isActivePageSt()) {
                 stEditorPanel.deleteEditorSelection();
@@ -732,7 +767,7 @@ public class MainWindow extends JFrame {
         editMenu.addSeparator();
 
         JMenuItem selAllItem = new JMenuItem("Select All");
-        selAllItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_A, menuMask));
+        km(selAllItem, "edit.selectAll");
         selAllItem.addActionListener(e -> {
             if (isActivePageSt()) stEditorPanel.selectAllEditorText();
             else if (!isActivePageLadder()) fbdCanvas.selectAll();
@@ -740,31 +775,31 @@ public class MainWindow extends JFrame {
         editMenu.add(selAllItem);
 
         JMenuItem batchEditItem = new JMenuItem("Edit Blocks...");
-        batchEditItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_E, menuMask));
+        km(batchEditItem, "edit.editBlocks");
         batchEditItem.addActionListener(e -> {
             if (!isActivePageSt() && !isActivePageLadder()) fbdCanvas.openBatchEditor(cz.maramat.ui.dialogs.BatchEditDialog.TAB_BLOCKS);
         });
         editMenu.add(batchEditItem);
 
         JMenuItem findItem = new JMenuItem("Find Block / Text...");
-        findItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_F, menuMask));
+        km(findItem, "edit.find");
         findItem.addActionListener(e -> actionFind());
         editMenu.add(findItem);
 
         JMenuItem findProjectItem = new JMenuItem("Find in Project...");
-        findProjectItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_F, menuMask | java.awt.event.InputEvent.ALT_DOWN_MASK));
+        km(findProjectItem, "edit.findInProject");
         findProjectItem.addActionListener(e -> openFindInProject(false));
         editMenu.add(findProjectItem);
 
         JMenuItem replaceProjectItem = new JMenuItem("Replace in Project...");
-        replaceProjectItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_R, menuMask | java.awt.event.InputEvent.ALT_DOWN_MASK));
+        km(replaceProjectItem, "edit.replaceInProject");
         replaceProjectItem.addActionListener(e -> openFindInProject(true));
         editMenu.add(replaceProjectItem);
 
         editMenu.addSeparator();
 
         JMenuItem copyHelpCodeItem = new JMenuItem("Copy Help Code");
-        copyHelpCodeItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_C, menuMask | java.awt.event.InputEvent.SHIFT_DOWN_MASK));
+        km(copyHelpCodeItem, "edit.copyHelpCode");
         copyHelpCodeItem.addActionListener(e -> actionCopyHelpCode());
         editMenu.add(copyHelpCodeItem);
 
@@ -773,6 +808,7 @@ public class MainWindow extends JFrame {
         // 3. View
         JMenu viewMenu = new JMenu("View");
         JMenuItem zoomInItem = new JMenuItem("Zoom In");
+        km(zoomInItem, "view.zoomIn");
         zoomInItem.addActionListener(e -> {
             if (isActivePageLadder()) ladderCanvas.zoomIn();
             else fbdCanvas.zoomIn();
@@ -780,20 +816,23 @@ public class MainWindow extends JFrame {
         viewMenu.add(zoomInItem);
 
         JMenuItem zoomOutItem = new JMenuItem("Zoom Out");
+        km(zoomOutItem, "view.zoomOut");
         zoomOutItem.addActionListener(e -> {
             if (isActivePageLadder()) ladderCanvas.zoomOut();
             else fbdCanvas.zoomOut();
         });
         viewMenu.add(zoomOutItem);
 
-        JMenuItem zoom100Item = new JMenuItem("Zoom 100%");
+        JMenuItem zoom100Item = new JMenuItem("Actual Size");
+        km(zoom100Item, "view.zoom100");
         zoom100Item.addActionListener(e -> {
             if (isActivePageLadder()) ladderCanvas.zoom100();
             else fbdCanvas.zoom100();
         });
         viewMenu.add(zoom100Item);
 
-        JMenuItem fitItem = new JMenuItem("Fit to Screen");
+        JMenuItem fitItem = new JMenuItem("Fit to Window");
+        km(fitItem, "view.fit");
         fitItem.addActionListener(e -> {
             if (isActivePageLadder()) ladderCanvas.fitToScreen();
             else fbdCanvas.fitToScreen();
@@ -803,13 +842,15 @@ public class MainWindow extends JFrame {
         viewMenu.addSeparator();
 
         JCheckBoxMenuItem gridToggle = new JCheckBoxMenuItem("Show Placement Grid", true);
+        km(gridToggle, "view.grid");
         gridToggle.addActionListener(e -> {
             fbdCanvas.setShowGrid(gridToggle.isSelected());
             ladderCanvas.setShowGrid(gridToggle.isSelected());
         });
         viewMenu.add(gridToggle);
 
-        JCheckBoxMenuItem execInfoToggle = new JCheckBoxMenuItem("Show Thread & Execution Order (T:/O:)", true);
+        JCheckBoxMenuItem execInfoToggle = new JCheckBoxMenuItem("Show Thread and Order", true);
+        km(execInfoToggle, "view.execInfo");
         execInfoToggle.addActionListener(e -> {
             fbdCanvas.setShowExecutionInfo(execInfoToggle.isSelected());
             ladderCanvas.setShowExecutionInfo(execInfoToggle.isSelected());
@@ -820,56 +861,81 @@ public class MainWindow extends JFrame {
         // 4. Project
         JMenu projectMenu = new JMenu("Project");
         JMenuItem compileItem = new JMenuItem("Compile Program");
-        compileItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_F7, 0));
+        km(compileItem, "project.compile");
         compileItem.addActionListener(e -> actionCompile());
         projectMenu.add(compileItem);
 
         projectMenu.addSeparator();
 
         JMenuItem sortGraphItem = new JMenuItem("Sort Blocks Graphically");
+        km(sortGraphItem, "project.sortGraphically");
         sortGraphItem.addActionListener(e -> actionSortGraphically());
         projectMenu.add(sortGraphItem);
 
         JMenuItem sortOrderItem = new JMenuItem("Sort Execution Order");
+        km(sortOrderItem, "project.sortOrder");
         sortOrderItem.addActionListener(e -> actionSortExecutionOrder(AppSettings.get().getDefaultSortMode()));
         projectMenu.add(sortOrderItem);
 
         projectMenu.addSeparator();
 
         JMenuItem xrefItem = new JMenuItem("Cross Reference...");
+        km(xrefItem, "project.xref");
         xrefItem.addActionListener(e -> openCrossReference(null));
         projectMenu.add(xrefItem);
 
         JMenuItem tagsItem = new JMenuItem("Tags...");
+        km(tagsItem, "project.tags");
         tagsItem.addActionListener(e -> openTagManager());
         projectMenu.add(tagsItem);
 
         projectMenu.addSeparator();
 
         JMenuItem addFbdPageItem = new JMenuItem("Add FBD Page...");
+        km(addFbdPageItem, "project.addFbd");
         addFbdPageItem.addActionListener(e -> pageTabBar.addNewPageWithLanguage(false, IecLanguage.FBD));
         projectMenu.add(addFbdPageItem);
 
         JMenuItem addLdPageItem = new JMenuItem("Add Ladder (LD) Page...");
+        km(addLdPageItem, "project.addLd");
         addLdPageItem.addActionListener(e -> pageTabBar.addNewPageWithLanguage(false, IecLanguage.LD));
         projectMenu.add(addLdPageItem);
 
         JMenuItem addStPageItem = new JMenuItem("Add Structured Text (ST) Page...");
+        km(addStPageItem, "project.addSt");
         addStPageItem.addActionListener(e -> pageTabBar.addNewPageWithLanguage(false, IecLanguage.ST));
         projectMenu.add(addStPageItem);
 
         JMenuItem addMacroItem = new JMenuItem("Add Macro...");
+        km(addMacroItem, "project.addMacro");
         addMacroItem.addActionListener(e -> pageTabBar.addNewPage(true));
         projectMenu.add(addMacroItem);
 
-        JMenuItem addEStopItem = new JMenuItem("Add Dedicated E-Stop Safety Page (!EStop)...");
+        JMenuItem addEStopItem = new JMenuItem("Add E-Stop Page...");
+        km(addEStopItem, "project.addEStop");
         addEStopItem.addActionListener(e -> pageTabBar.addDedicatedEStopPage());
         projectMenu.add(addEStopItem);
         bar.add(projectMenu);
 
+        JMenu simMenu = new JMenu("Simulation");
+        JMenuItem simStartItem = new JMenuItem("Start");
+        km(simStartItem, "sim.start");
+        simStartItem.addActionListener(e -> { if (projectOpen) toolbarListener.onSimPlay(); });
+        simMenu.add(simStartItem);
+        JMenuItem simPauseItem = new JMenuItem("Pause");
+        km(simPauseItem, "sim.pause");
+        simPauseItem.addActionListener(e -> { if (projectOpen) toolbarListener.onSimPause(); });
+        simMenu.add(simPauseItem);
+        JMenuItem simStopItem = new JMenuItem("Stop");
+        km(simStopItem, "sim.stop");
+        simStopItem.addActionListener(e -> { if (projectOpen) toolbarListener.onSimStop(); });
+        simMenu.add(simStopItem);
+        bar.add(simMenu);
+
         // 5. Communication
         JMenu commMenu = new JMenu("Communication");
         JMenuItem commSettingsItem = new JMenuItem("Communication Settings...");
+        km(commSettingsItem, "comm.settings");
         commSettingsItem.addActionListener(e -> {
             CommunicationDialog dlg = new CommunicationDialog(this, project, CommunicationDialog.Mode.SETTINGS_ONLY);
             dlg.setVisible(true);
@@ -877,22 +943,27 @@ public class MainWindow extends JFrame {
         commMenu.add(commSettingsItem);
 
         JMenuItem plcCfgItem = new JMenuItem("Unit Config...");
+        km(plcCfgItem, "comm.unitConfig");
         plcCfgItem.addActionListener(e -> actionOpenPlcConfig());
         commMenu.add(plcCfgItem);
 
         JMenuItem uploadItem = new JMenuItem("Upload to PLC...");
+        km(uploadItem, "comm.upload");
         uploadItem.addActionListener(e -> actionUpload());
         commMenu.add(uploadItem);
 
         JMenuItem uploadWatchItem = new JMenuItem("Upload and Watch...");
+        km(uploadWatchItem, "comm.uploadWatch");
         uploadWatchItem.addActionListener(e -> actionUploadAndWatch());
         commMenu.add(uploadWatchItem);
 
         JMenuItem watchItem = new JMenuItem("Watch PLC");
+        km(watchItem, "comm.watch");
         watchItem.addActionListener(e -> actionToggleWatchMode());
         commMenu.add(watchItem);
 
         JMenuItem disconnectItem = new JMenuItem("Disconnect");
+        km(disconnectItem, "comm.disconnect");
         disconnectItem.addActionListener(e -> {
             simEngine.stopSimulation(project);
             plcLogPanel.appendLog("Disconnected from PLC.");
@@ -906,13 +977,15 @@ public class MainWindow extends JFrame {
         readPlcItem.setToolTipText("Program readback from PLC is not supported in this firmware version");
         commMenu.add(readPlcItem);
 
-        JMenuItem syncRtcItem = new JMenuItem("Set PLC RTC / Time");
+        JMenuItem syncRtcItem = new JMenuItem("Set PLC Clock");
+        km(syncRtcItem, "comm.rtc");
         syncRtcItem.addActionListener(e -> actionSyncRtc());
         commMenu.add(syncRtcItem);
 
         commMenu.addSeparator();
 
-        JMenuItem dfuItem = new JMenuItem("Firmware Update (USB DFU)...");
+        JMenuItem dfuItem = new JMenuItem("Firmware Update...");
+        km(dfuItem, "comm.dfu");
         dfuItem.addActionListener(e -> new cz.maramat.ui.dialogs.DfuFirmwareUpdateDialog(this, plcLogPanel::appendLog).setVisible(true));
         commMenu.add(dfuItem);
         bar.add(commMenu);
@@ -920,14 +993,15 @@ public class MainWindow extends JFrame {
         // 6. Options (Ctrl/Cmd + , opens settings)
         JMenu optionsMenu = new JMenu("Options");
         JMenuItem settingsItem = new JMenuItem("Settings...");
-        settingsItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_COMMA, menuMask));
+        km(settingsItem, "app.settings");
         settingsItem.addActionListener(e -> actionOpenSettings());
         optionsMenu.add(settingsItem);
-        bar.add(optionsMenu);
+        if (!macAppMenu()) bar.add(optionsMenu);
 
         // 7. Window (Library, Scope [Docked by default], PLC Log, Homescreen, Reset Layout)
         JMenu windowMenu = new JMenu("Window");
         windowLibraryItem = new JCheckBoxMenuItem("Library", true);
+        km(windowLibraryItem, "window.library");
         windowLibraryItem.addActionListener(e -> {
             if (!windowLibraryItem.isSelected() && libraryDock.isFloating()) {
                 libraryDock.closeSection();
@@ -938,6 +1012,7 @@ public class MainWindow extends JFrame {
         windowMenu.add(windowLibraryItem);
 
         windowScopeItem = new JCheckBoxMenuItem("Scope", false);
+        km(windowScopeItem, "window.scope");
         windowScopeItem.addActionListener(e -> {
             if (!windowScopeItem.isSelected() && scopeDock.isFloating()) {
                 scopeDock.closeSection();
@@ -948,6 +1023,7 @@ public class MainWindow extends JFrame {
         windowMenu.add(windowScopeItem);
 
         windowPlcLogItem = new JCheckBoxMenuItem("PLC Log", false);
+        km(windowPlcLogItem, "window.log");
         windowPlcLogItem.addActionListener(e -> {
             if (!windowPlcLogItem.isSelected() && plcLogDock.isFloating()) {
                 plcLogDock.closeSection();
@@ -958,6 +1034,7 @@ public class MainWindow extends JFrame {
         windowMenu.add(windowPlcLogItem);
 
         windowProblemsItem = new JCheckBoxMenuItem("Problems", false);
+        km(windowProblemsItem, "window.problems");
         windowProblemsItem.addActionListener(e -> {
             if (!windowProblemsItem.isSelected() && problemsDock.isFloating()) {
                 problemsDock.closeSection();
@@ -970,10 +1047,12 @@ public class MainWindow extends JFrame {
         windowMenu.addSeparator();
 
         JMenuItem showHomeItem = new JMenuItem("Homescreen");
+        km(showHomeItem, "window.home");
         showHomeItem.addActionListener(e -> showHomeScreen());
         windowMenu.add(showHomeItem);
 
         JMenuItem resetLayoutItem = new JMenuItem("Reset Window Layout");
+        km(resetLayoutItem, "window.resetLayout");
         resetLayoutItem.addActionListener(e -> {
             if (libraryDock.isFloating()) libraryDock.redockToMainWindow();
             if (scopeDock.isFloating()) scopeDock.redockToMainWindow();
@@ -992,7 +1071,7 @@ public class MainWindow extends JFrame {
         // 8. Help
         JMenu helpMenu = new JMenu("Help");
         JMenuItem contentsItem = new JMenuItem("Help Contents");
-        contentsItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_F1, 0));
+        km(contentsItem, "help.contents");
         contentsItem.addActionListener(e -> HelpWindow.open(
                 this,
                 HelpContext.resolvePageId(fbdCanvas, libraryTreePanel, stEditorPanel, ladderCanvas)
@@ -1014,59 +1093,13 @@ public class MainWindow extends JFrame {
         helpMenu.add(contentsItem);
         helpMenu.addSeparator();
         JMenuItem aboutItem = new JMenuItem("About Maraflow");
-        aboutItem.addActionListener(e -> JOptionPane.showMessageDialog(
-                this,
-                "Maraflow V" + Project.VERSION + "\nFBD, Ladder (LD) & Structured Text (ST) PLC IDE\nTarget: STM32F407 + FreeRTOS Bytecode VM",
-                "About Maraflow",
-                JOptionPane.INFORMATION_MESSAGE
-        ));
-        helpMenu.add(aboutItem);
+        aboutItem.addActionListener(e -> showAbout());
+        if (!macAppMenu()) helpMenu.add(aboutItem);
         bar.add(helpMenu);
 
         return bar;
     }
 
-    private void installGlobalCanvasKeybindings() {
-        fbdCanvas.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(KeyStroke.getKeyStroke(KeyEvent.VK_DELETE, 0), "deleteSel");
-        fbdCanvas.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(KeyStroke.getKeyStroke(KeyEvent.VK_BACK_SPACE, 0), "deleteSel");
-        fbdCanvas.getActionMap().put("deleteSel", new AbstractAction() {
-            @Override
-            public void actionPerformed(ActionEvent e) {
-                if (fbdCanvas.hasFocus()) {
-                    fbdCanvas.deleteSelection();
-                } else if (ladderCanvas.hasFocus()) {
-                    ladderCanvas.deleteSelection();
-                }
-            }
-        });
-
-        int menuMask = Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx();
-        Action findAct = new AbstractAction() {
-            @Override
-            public void actionPerformed(ActionEvent e) {
-                actionFind();
-            }
-        };
-
-        KeyStroke cmdF = KeyStroke.getKeyStroke(KeyEvent.VK_F, menuMask);
-        KeyStroke ctrlF = KeyStroke.getKeyStroke(KeyEvent.VK_F, KeyEvent.CTRL_DOWN_MASK);
-        KeyStroke metaF = KeyStroke.getKeyStroke(KeyEvent.VK_F, KeyEvent.META_DOWN_MASK);
-
-        getRootPane().getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(cmdF, "globalFind");
-        getRootPane().getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(ctrlF, "globalFind");
-        getRootPane().getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(metaF, "globalFind");
-        getRootPane().getActionMap().put("globalFind", findAct);
-
-        fbdCanvas.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(cmdF, "globalFind");
-        fbdCanvas.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(ctrlF, "globalFind");
-        fbdCanvas.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(metaF, "globalFind");
-        fbdCanvas.getActionMap().put("globalFind", findAct);
-
-        ladderCanvas.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(cmdF, "globalFind");
-        ladderCanvas.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(ctrlF, "globalFind");
-        ladderCanvas.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW).put(metaF, "globalFind");
-        ladderCanvas.getActionMap().put("globalFind", findAct);
-    }
 
     private void updateLibraryDockLayout() {
         boolean showDocked = windowLibraryItem.isSelected() && !libraryDock.isFloating();
@@ -1562,6 +1595,13 @@ public class MainWindow extends JFrame {
         }
     }
 
+    /** Opens the most recent project at startup when the settings ask for it. */
+    public void reopenLastProjectIfWanted() {
+        if (!AppSettings.get().isReopenLastProject() || recentFiles.isEmpty()) return;
+        File last = recentFiles.getFirst();
+        if (last.isFile()) openProjectFromFile(last);
+    }
+
     private void openProjectFromFile(File file) {
         if (!confirmDiscardUnsavedChanges("Open Project")) return;
         try {
@@ -1621,6 +1661,10 @@ public class MainWindow extends JFrame {
             }
         }
         try {
+            if (AppSettings.get().isBackupOnSave() && target.isFile()) {
+                java.nio.file.Files.copy(target.toPath(), new File(target.getPath() + ".bak").toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            }
             MflProjectSerializer.saveProject(project, target);
             addRecentFile(target);
             refreshTitles();
@@ -2100,7 +2144,7 @@ public class MainWindow extends JFrame {
     private void addRecentFile(File f) {
         recentFiles.remove(f);
         recentFiles.addFirst(f);
-        while (recentFiles.size() > 10) {
+        while (recentFiles.size() > AppSettings.get().getRecentProjectsLimit()) {
             recentFiles.removeLast();
         }
         AppSettings.get().setRecentProjectPaths(recentFiles.stream().map(File::getAbsolutePath).toList());
@@ -2112,7 +2156,7 @@ public class MainWindow extends JFrame {
         if (recentProjectsMenu == null) return;
         recentProjectsMenu.removeAll();
         if (recentFiles.isEmpty()) {
-            JMenuItem none = new JMenuItem("(No Recent Projects)");
+            JMenuItem none = new JMenuItem("No Recent Projects");
             none.setEnabled(false);
             recentProjectsMenu.add(none);
             return;
