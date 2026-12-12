@@ -179,14 +179,14 @@ public class CommunicationDialog extends JDialog {
                 client.close();
             } else if (mode == Mode.UNIT_CONFIG) {
                 client.getInfo();
-                checkAndPromptRtcDrift(client, this);
+                checkAndPromptRtcDrift(client, parentForDialogs);
                 client.readUnitConfig(project.getUnitConfig());
                 try { client.readModbusMap(project.getUnitConfig()); } catch (Exception ignored) {}
                 readMqttQuietly(client);
                 this.connectedClient = client;
             } else {
                 client.getInfo();
-                checkAndPromptRtcDrift(client, this);
+                checkAndPromptRtcDrift(client, parentForDialogs);
                 this.compiledProgram = BytecodeCompiler.compileProgram(project);
                 this.connectedClient = client;
             }
@@ -485,13 +485,13 @@ public class CommunicationDialog extends JDialog {
                         options,
                         options[0]
                 );
-                java.awt.Window ownerWin = (parentComp instanceof java.awt.Window w && w.isShowing())
-                        ? w
-                        : (this.isShowing() ? this : getOwner());
+                java.awt.Window ownerWin = cz.maramat.ui.AppFonts.resolveWindowOwner(
+                        (parentComp instanceof java.awt.Window w && w.isShowing()) ? w : (this.isShowing() ? this : getOwner())
+                );
                 JDialog driftDlg = pane.createDialog(ownerWin, "PLC Clock Drift Detected");
                 driftDlg.setAlwaysOnTop(true);
                 driftDlg.setModal(true);
-                driftDlg.setVisible(true);
+                cz.maramat.ui.AppFonts.showDialogInFront(driftDlg);
                 Object val = pane.getValue();
                 shouldSync[0] = options[0].equals(val);
                 if (rememberChk.isSelected()) {
@@ -529,7 +529,8 @@ public class CommunicationDialog extends JDialog {
         this.compiledProgram = BytecodeCompiler.compileProgram(project);
         byte[] image = compiledProgram.image();
 
-        JDialog progressDlg = new JDialog(this, "Uploading Program to PLC", true);
+        java.awt.Window effectiveOwner = cz.maramat.ui.AppFonts.resolveWindowOwner(this.isShowing() ? this : getOwner());
+        JDialog progressDlg = new JDialog(effectiveOwner, "Uploading Program to PLC", java.awt.Dialog.ModalityType.APPLICATION_MODAL);
         JPanel p = new JPanel(new BorderLayout(8, 8));
         p.setBorder(BorderFactory.createEmptyBorder(14, 16, 14, 16));
         JLabel statusLbl = new JLabel("Connecting to PLC...");
@@ -543,7 +544,7 @@ public class CommunicationDialog extends JDialog {
         progressDlg.setContentPane(p);
         progressDlg.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
         progressDlg.pack();
-        progressDlg.setLocationRelativeTo(this);
+        progressDlg.setLocationRelativeTo(effectiveOwner);
 
         SwingWorker<Void, int[]> worker = new SwingWorker<>() {
             @Override
@@ -600,7 +601,7 @@ public class CommunicationDialog extends JDialog {
                     try { client.close(); } catch (Exception ignored) {}
                     Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
                     JOptionPane.showMessageDialog(
-                            CommunicationDialog.this,
+                            effectiveOwner,
                             "MaraProt upload failed:\n" + cause.getMessage(),
                             "Upload Error",
                             JOptionPane.ERROR_MESSAGE
@@ -609,7 +610,7 @@ public class CommunicationDialog extends JDialog {
             }
         };
         worker.execute();
-        progressDlg.setVisible(true);
+        cz.maramat.ui.AppFonts.showDialogInFront(progressDlg);
     }
 
     private void saveInputsToSettings() {
