@@ -356,6 +356,8 @@ public class StEditorPanel extends JPanel {
 
             @Override
             public void keyReleased(KeyEvent e) {
+                // Shortcuts such as Cmd+Z report their letter too; they are not typing.
+                if (e.isMetaDown() || e.isControlDown() || e.isAltDown()) return;
                 char c = e.getKeyChar();
                 if (Character.isLetterOrDigit(c) || c == '_') {
                     if (completionWindow != null && completionWindow.isVisible()) {
@@ -962,6 +964,7 @@ public class StEditorPanel extends JPanel {
     }
 
     public void setPage(Project project, Page page) {
+        boolean samePage = page != null && page == this.page;
         completionDebounce.stop();
         highlightDebounce.stop();
         hideCompletionPopup();
@@ -981,8 +984,9 @@ public class StEditorPanel extends JPanel {
 
                 String currentText = codePane.getText();
                 if (!currentText.equals(page.getStCode())) {
+                    int caret = codePane.getCaretPosition();
                     codePane.setText(page.getStCode());
-                    codePane.setCaretPosition(0);
+                    codePane.setCaretPosition(samePage ? Math.min(caret, codePane.getDocument().getLength()) : 0);
                 }
                 varTableModel.fireTableDataChanged();
                 applySyntaxHighlighting();
@@ -993,11 +997,38 @@ public class StEditorPanel extends JPanel {
         }
     }
 
+    public void focusCode() {
+        codePane.requestFocusInWindow();
+    }
+
+    public String getSelectedText() {
+        return codePane.getSelectedText();
+    }
+
+    public boolean canUndo() {
+        return stUndoManager.canUndo();
+    }
+
+    public boolean canRedo() {
+        return stUndoManager.canRedo();
+    }
+
+    private Runnable undoFallback;
+    private Runnable redoFallback;
+
+    /** What Cmd+Z and Cmd+Shift+Z do in the code once the editor's own history is used up. */
+    public void setUndoFallback(Runnable undo, Runnable redo) {
+        this.undoFallback = undo;
+        this.redoFallback = redo;
+    }
+
     public void undo() {
         if (stUndoManager.canUndo()) {
             try {
                 stUndoManager.undo();
             } catch (CannotUndoException ignored) {}
+        } else if (undoFallback != null) {
+            undoFallback.run();
         }
     }
 
@@ -1006,6 +1037,8 @@ public class StEditorPanel extends JPanel {
             try {
                 stUndoManager.redo();
             } catch (CannotRedoException ignored) {}
+        } else if (redoFallback != null) {
+            redoFallback.run();
         }
     }
 

@@ -10,7 +10,30 @@ import java.util.List;
 public class UndoManager50 {
     public static final int MAX_HISTORY = 50;
 
-    public record HistoryEntry(String actionName, int pageIndex, Page pageSnapshotBefore, Page pageSnapshotAfter) {}
+    /** One page before and after an action. */
+    public record PageChange(int pageIndex, Page before, Page after) {}
+
+    /**
+     * An undo step. Most actions change one page; project-wide actions such as a rename add more page
+     * changes and project-level state, which {@code undoExtra} and {@code redoExtra} restore.
+     */
+    public record HistoryEntry(String actionName, int pageIndex, Page pageSnapshotBefore, Page pageSnapshotAfter,
+                               List<PageChange> moreChanges, Runnable undoExtra, Runnable redoExtra) {
+        public HistoryEntry(String actionName, int pageIndex, Page pageSnapshotBefore, Page pageSnapshotAfter) {
+            this(actionName, pageIndex, pageSnapshotBefore, pageSnapshotAfter, List.of(), null, null);
+        }
+
+        private void apply(List<Page> pages, boolean undo) {
+            put(pages, pageIndex, undo ? pageSnapshotBefore : pageSnapshotAfter);
+            for (PageChange c : moreChanges) put(pages, c.pageIndex(), undo ? c.before() : c.after());
+            Runnable extra = undo ? undoExtra : redoExtra;
+            if (extra != null) extra.run();
+        }
+
+        private static void put(List<Page> pages, int idx, Page snapshot) {
+            if (snapshot != null && idx >= 0 && idx < pages.size()) pages.set(idx, snapshot.copy());
+        }
+    }
 
     private final Deque<HistoryEntry> undoStack = new ArrayDeque<>();
     private final Deque<HistoryEntry> redoStack = new ArrayDeque<>();
@@ -21,6 +44,27 @@ public class UndoManager50 {
             undoStack.removeLast();
         }
         undoStack.addFirst(new HistoryEntry(actionName, pageIndex, beforeState.copy(), afterState.copy()));
+        redoStack.clear();
+        notifyListeners();
+    }
+
+    /**
+     * Records an action that changed several pages and possibly project-level state as one undo step.
+     * The extras run after the pages are restored; either may be null.
+     */
+    public void recordProjectAction(String actionName, List<PageChange> changes, Runnable undoExtra, Runnable redoExtra) {
+        if (changes.isEmpty() && undoExtra == null) return;
+        if (undoStack.size() >= MAX_HISTORY) {
+            undoStack.removeLast();
+        }
+        List<PageChange> copies = new ArrayList<>();
+        for (PageChange c : changes) copies.add(new PageChange(c.pageIndex(), c.before().copy(), c.after().copy()));
+        PageChange first = copies.isEmpty() ? null : copies.removeFirst();
+        undoStack.addFirst(new HistoryEntry(actionName,
+                first == null ? -1 : first.pageIndex(),
+                first == null ? null : first.before(),
+                first == null ? null : first.after(),
+                List.copyOf(copies), undoExtra, redoExtra));
         redoStack.clear();
         notifyListeners();
     }
@@ -49,9 +93,7 @@ public class UndoManager50 {
         HistoryEntry last = null;
         for (int i = 0; i < steps; i++) {
             HistoryEntry entry = undoStack.removeFirst();
-            if (entry.pageIndex() >= 0 && entry.pageIndex() < projectPages.size()) {
-                projectPages.set(entry.pageIndex(), entry.pageSnapshotBefore().copy());
-            }
+            entry.apply(projectPages, true);
             if (redoStack.size() >= MAX_HISTORY) {
                 redoStack.removeLast();
             }
@@ -70,9 +112,7 @@ public class UndoManager50 {
         HistoryEntry last = null;
         for (int i = 0; i < steps; i++) {
             HistoryEntry entry = redoStack.removeFirst();
-            if (entry.pageIndex() >= 0 && entry.pageIndex() < projectPages.size()) {
-                projectPages.set(entry.pageIndex(), entry.pageSnapshotAfter().copy());
-            }
+            entry.apply(projectPages, false);
             if (undoStack.size() >= MAX_HISTORY) {
                 undoStack.removeLast();
             }

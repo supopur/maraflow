@@ -33,6 +33,7 @@
     - editor/batch-edit
     - editor/scope
     - editor/problems
+    - editor/find-and-tags
     - editor/shortcuts
 
 - section: st

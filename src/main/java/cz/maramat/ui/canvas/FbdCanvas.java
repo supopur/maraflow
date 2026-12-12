@@ -313,6 +313,30 @@ public class FbdCanvas extends JPanel {
         repaint();
     }
 
+    private java.util.function.Consumer<String> findUsagesHandler;
+
+    /** Called with a block name from the block context menu's Find Usages. */
+    public void setFindUsagesHandler(java.util.function.Consumer<String> handler) {
+        this.findUsagesHandler = handler;
+    }
+
+    /** Selects and scrolls to a graphic element such as a text, frame or visual button. */
+    public void selectAndCenterGraphic(GraphicElement ge) {
+        if (ge == null) return;
+        selectedBlockIds.clear();
+        selectedGraphicIds.clear();
+        selectedWireId = null;
+        selectedGraphicIds.add(ge.getId());
+        int g = getGridUnitPx();
+        Rectangle r = new Rectangle(ge.getGridX() * g, ge.getGridY() * g, Math.max(1, ge.getGridW()) * g, Math.max(1, ge.getGridH()) * g);
+        if (getParent() instanceof JViewport vp) {
+            vp.setViewPosition(new Point(Math.max(0, r.x + r.width / 2 - vp.getWidth() / 2), Math.max(0, r.y + r.height / 2 - vp.getHeight() / 2)));
+        } else {
+            scrollRectToVisible(r);
+        }
+        repaint();
+    }
+
     public void selectAndCenterBlock(BlockInstance b) {
         if (b == null) return;
         selectedBlockIds.clear();
@@ -1623,6 +1647,12 @@ public class FbdCanvas extends JPanel {
             }
         });
         menu.add(renameItem);
+
+        if (findUsagesHandler != null) {
+            JMenuItem usagesItem = new JMenuItem("Find Usages");
+            usagesItem.addActionListener(e -> findUsagesHandler.accept(block.getName()));
+            menu.add(usagesItem);
+        }
 
         menu.addSeparator();
 

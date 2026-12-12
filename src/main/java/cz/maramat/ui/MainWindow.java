@@ -124,6 +124,35 @@ public class MainWindow extends JFrame {
     private final cz.maramat.ui.panels.ProblemsPanel problemsPanel;
     private final DockableSectionPanel problemsDock;
     private javax.swing.Timer problemsTimer;
+    private cz.maramat.ui.dialogs.FindReplaceDialog findReplaceDialog;
+    private cz.maramat.ui.dialogs.CrossReferenceDialog crossReferenceDialog;
+    private cz.maramat.ui.dialogs.TagManagerDialog tagManagerDialog;
+    private final cz.maramat.ui.dialogs.ProjectHost projectHost = new cz.maramat.ui.dialogs.ProjectHost() {
+        @Override
+        public Project project() {
+            return project;
+        }
+
+        @Override
+        public int activePageIndex() {
+            return pageTabBar.getActivePageIndex();
+        }
+
+        @Override
+        public void navigate(cz.maramat.compiler.Problem.Location location) {
+            navigateToProblem(location);
+        }
+
+        @Override
+        public java.util.Set<Integer> edit(String actionName, java.util.function.Supplier<java.util.Set<Integer>> change) {
+            return applyProjectEdit(actionName, change);
+        }
+
+        @Override
+        public void showUsages(cz.maramat.model.xref.CrossReference.Symbol symbol) {
+            openCrossReference(symbol);
+        }
+    };
     private JSplitPane bottomInnerSplit;
     private JMenu recentProjectsMenu;
     private final List<File> recentFiles = new ArrayList<>();
@@ -212,6 +241,8 @@ public class MainWindow extends JFrame {
         FbdCanvas.CanvasEditListener editListener = createCanvasEditListener();
         fbdCanvas = new FbdCanvas(project, simEngine, editListener);
         ladderCanvas = new LadderCanvas(project, simEngine, editListener);
+        fbdCanvas.setFindUsagesHandler(name -> projectHost.showUsages(
+                new cz.maramat.model.xref.CrossReference.Symbol(cz.maramat.model.xref.CrossReference.SymbolKind.BLOCK, name)));
         stEditorPanel = new StEditorPanel(project, project.getPages().getFirst(), () -> {
             if (simEngine.getState() != SimulationEngine.State.STOPPED) {
                 simEngine.stopSimulation(project);
@@ -224,6 +255,7 @@ public class MainWindow extends JFrame {
             libraryTreePanel.rebuildTree();
             refreshTitles();
         });
+        stEditorPanel.setUndoFallback(() -> performUndo(1), () -> performRedo(1));
         stEditorPanel.setMacroNavigator(macroName -> editListener.onInspectMacroPage(macroName));
 
         JScrollPane fbdScroll = new JScrollPane(fbdCanvas);
@@ -430,7 +462,7 @@ public class MainWindow extends JFrame {
             ladderCanvas.requestFocusInWindow();
         } else if (activePage.getLanguage() == IecLanguage.ST) {
             canvasCardLayout.show(canvasCardPanel, EDITOR_CARD_ST);
-            stEditorPanel.requestFocusInWindow();
+            stEditorPanel.focusCode();
         } else {
             canvasCardLayout.show(canvasCardPanel, EDITOR_CARD_FBD);
             fbdCanvas.requestFocusInWindow();
@@ -634,6 +666,9 @@ public class MainWindow extends JFrame {
         redoItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_Y, menuMask));
         redoItem.addActionListener(e -> performRedo(1));
         editMenu.add(redoItem);
+        getRootPane().registerKeyboardAction(e -> performRedo(1),
+                KeyStroke.getKeyStroke(KeyEvent.VK_Z, menuMask | java.awt.event.InputEvent.SHIFT_DOWN_MASK),
+                javax.swing.JComponent.WHEN_IN_FOCUSED_WINDOW);
 
         editMenu.addSeparator();
 
@@ -707,6 +742,16 @@ public class MainWindow extends JFrame {
         findItem.addActionListener(e -> actionFind());
         editMenu.add(findItem);
 
+        JMenuItem findProjectItem = new JMenuItem("Find in Project...");
+        findProjectItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_F, menuMask | java.awt.event.InputEvent.ALT_DOWN_MASK));
+        findProjectItem.addActionListener(e -> openFindInProject(false));
+        editMenu.add(findProjectItem);
+
+        JMenuItem replaceProjectItem = new JMenuItem("Replace in Project...");
+        replaceProjectItem.setAccelerator(KeyStroke.getKeyStroke(KeyEvent.VK_R, menuMask | java.awt.event.InputEvent.ALT_DOWN_MASK));
+        replaceProjectItem.addActionListener(e -> openFindInProject(true));
+        editMenu.add(replaceProjectItem);
+
         editMenu.addSeparator();
 
         JMenuItem copyHelpCodeItem = new JMenuItem("Copy Help Code");
@@ -779,6 +824,16 @@ public class MainWindow extends JFrame {
         JMenuItem sortOrderItem = new JMenuItem("Sort Execution Order");
         sortOrderItem.addActionListener(e -> actionSortExecutionOrder(AppSettings.get().getDefaultSortMode()));
         projectMenu.add(sortOrderItem);
+
+        projectMenu.addSeparator();
+
+        JMenuItem xrefItem = new JMenuItem("Cross Reference...");
+        xrefItem.addActionListener(e -> openCrossReference(null));
+        projectMenu.add(xrefItem);
+
+        JMenuItem tagsItem = new JMenuItem("Tags...");
+        tagsItem.addActionListener(e -> openTagManager());
+        projectMenu.add(tagsItem);
 
         projectMenu.addSeparator();
 
@@ -1100,7 +1155,16 @@ public class MainWindow extends JFrame {
                 break;
             }
         }
-        if (pageIdx < 0) return;
+        if (pageIdx < 0) {
+            switch (loc.page()) {
+                case "Tags" -> openTagManager();
+                case "Scope" -> showScopeDock();
+                case "Modbus Map" -> actionOpenPlcConfig();
+                default -> {
+                }
+            }
+            return;
+        }
         if (pageTabBar.getActivePageIndex() != pageIdx) pageTabBar.setActivePageIndex(pageIdx);
         Page page = project.getPages().get(pageIdx);
         switch (page.getLanguage()) {
@@ -1109,7 +1173,8 @@ public class MainWindow extends JFrame {
             }
             case LD -> {
                 for (int r = 0; r < page.getRungs().size(); r++) {
-                    if (rungContains(page.getRungs().get(r), loc.itemId())) {
+                    LadderRung rung = page.getRungs().get(r);
+                    if (rungContains(rung, loc.itemId()) || (loc.itemId() != null && loc.itemId().equals(rung.getId()))) {
                         ladderCanvas.selectAndCenterRung(r);
                         return;
                     }
@@ -1119,10 +1184,74 @@ public class MainWindow extends JFrame {
                 BlockInstance b = loc.itemId() == null ? null : page.findBlockById(loc.itemId());
                 if (b != null) {
                     fbdCanvas.selectAndCenterBlock(b);
-                    fbdCanvas.requestFocusInWindow();
+                } else if (loc.itemId() != null) {
+                    page.getGraphics().stream().filter(g -> loc.itemId().equals(g.getId())).findFirst()
+                            .ifPresent(fbdCanvas::selectAndCenterGraphic);
                 }
+                fbdCanvas.requestFocusInWindow();
             }
         }
+    }
+
+    private void openFindInProject(boolean replace) {
+        if (!projectOpen) return;
+        if (findReplaceDialog == null) findReplaceDialog = new cz.maramat.ui.dialogs.FindReplaceDialog(this, projectHost);
+        String seed = null;
+        if (isActivePageSt()) seed = stEditorPanel.getSelectedText();
+        findReplaceDialog.open(seed, replace);
+    }
+
+    private void openCrossReference(cz.maramat.model.xref.CrossReference.Symbol select) {
+        if (!projectOpen) return;
+        if (crossReferenceDialog == null) crossReferenceDialog = new cz.maramat.ui.dialogs.CrossReferenceDialog(this, projectHost);
+        crossReferenceDialog.open(select);
+    }
+
+    private void openTagManager() {
+        if (!projectOpen) return;
+        if (tagManagerDialog == null) tagManagerDialog = new cz.maramat.ui.dialogs.TagManagerDialog(this, projectHost);
+        tagManagerDialog.open();
+    }
+
+    /**
+     * Runs a change that may touch any page and the project-level state as one undo step,
+     * then refreshes the editors and the open project tools.
+     */
+    private java.util.Set<Integer> applyProjectEdit(String actionName, java.util.function.Supplier<java.util.Set<Integer>> change) {
+        simEngine.stopSimulation(project);
+        List<Page> before = new ArrayList<>();
+        for (Page pg : project.getPages()) before.add(pg.copy());
+        Runnable restoreBefore = cz.maramat.model.xref.ProjectText.snapshotProjectLevel(project);
+        java.util.Set<Integer> changed = change.get();
+        if (changed.isEmpty()) return changed;
+        List<cz.maramat.undo.UndoManager50.PageChange> pageChanges = new ArrayList<>();
+        int active = pageTabBar.getActivePageIndex();
+        for (int idx : changed) {
+            if (idx >= 0 && idx < before.size()) {
+                cz.maramat.undo.UndoManager50.PageChange pc =
+                        new cz.maramat.undo.UndoManager50.PageChange(idx, before.get(idx), project.getPages().get(idx));
+                if (idx == active) pageChanges.addFirst(pc);
+                else pageChanges.add(pc);
+            }
+        }
+        Runnable restoreAfter = cz.maramat.model.xref.ProjectText.snapshotProjectLevel(project);
+        boolean projectLevel = changed.contains(-1);
+        undoManager.recordProjectAction(actionName, pageChanges,
+                projectLevel ? () -> { restoreBefore.run(); refreshProjectTools(); } : this::refreshProjectTools,
+                projectLevel ? () -> { restoreAfter.run(); refreshProjectTools(); } : this::refreshProjectTools);
+        project.setDirty(true);
+        syncActivePageToCanvases(active);
+        refreshTitles();
+        if (scopePanel != null) scopePanel.repaint();
+        problemsTimer.restart();
+        javax.swing.SwingUtilities.invokeLater(this::refreshProjectTools);
+        return changed;
+    }
+
+    private void refreshProjectTools() {
+        if (crossReferenceDialog != null && crossReferenceDialog.isVisible()) crossReferenceDialog.reload();
+        if (tagManagerDialog != null && tagManagerDialog.isVisible()) tagManagerDialog.reload();
+        if (findReplaceDialog != null && findReplaceDialog.isVisible()) findReplaceDialog.search();
     }
 
     private static boolean rungContains(LadderRung r, String id) {
@@ -1357,7 +1486,7 @@ public class MainWindow extends JFrame {
     }
 
     private void performUndo(int count) {
-        if (isActivePageSt()) {
+        if (isActivePageSt() && stEditorPanel.canUndo()) {
             stEditorPanel.undo();
             return;
         }
@@ -1368,14 +1497,15 @@ public class MainWindow extends JFrame {
             project.setDirty(true);
             BlockCatalog.syncMacrosFromProject(project);
             libraryTreePanel.rebuildTree();
-            pageTabBar.setActivePageIndex(last.pageIndex());
-            syncActivePageToCanvases(last.pageIndex());
+            int idx = last.pageIndex() >= 0 ? last.pageIndex() : pageTabBar.getActivePageIndex();
+            pageTabBar.setActivePageIndex(idx);
+            syncActivePageToCanvases(idx);
             refreshTitles();
         }
     }
 
     private void performRedo(int count) {
-        if (isActivePageSt()) {
+        if (isActivePageSt() && stEditorPanel.canRedo()) {
             stEditorPanel.redo();
             return;
         }
@@ -1386,8 +1516,9 @@ public class MainWindow extends JFrame {
             project.setDirty(true);
             BlockCatalog.syncMacrosFromProject(project);
             libraryTreePanel.rebuildTree();
-            pageTabBar.setActivePageIndex(last.pageIndex());
-            syncActivePageToCanvases(last.pageIndex());
+            int idx = last.pageIndex() >= 0 ? last.pageIndex() : pageTabBar.getActivePageIndex();
+            pageTabBar.setActivePageIndex(idx);
+            syncActivePageToCanvases(idx);
             refreshTitles();
         }
     }
