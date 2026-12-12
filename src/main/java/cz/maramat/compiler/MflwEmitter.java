@@ -848,7 +848,7 @@ public final class MflwEmitter {
                 int seqBits = stepMode.startsWith("Half") ? 2 : (stepMode.startsWith("Wave") ? 1 : 0);
                 String ctrlMode = b.getCustomProperties().getOrDefault("CtrlMode", "Relative Steps");
                 int ctrlBits = ctrlMode.startsWith("Vel") ? 2 : (ctrlMode.startsWith("Abs") ? 1 : 0);
-                int flags = (coilCount & 0x03) | ((seqBits & 0x03) << 2) | ((ctrlBits & 0x03) << 4);
+                int flags = (seqBits & 0x03) | ((coilCount & 0x07) << 2) | ((ctrlBits & 0x03) << 5);
                 int posS = blockPinSlot.getOrDefault(b.getId() + ":OUT:0", 0);
                 int bsyS = blockPinSlot.getOrDefault(b.getId() + ":OUT:1", NativeMaraVm.SLOT_ALWAYS_ENABLED);
                 int dnS  = blockPinSlot.getOrDefault(b.getId() + ":OUT:2", NativeMaraVm.SLOT_ALWAYS_ENABLED);
