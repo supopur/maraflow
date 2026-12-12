@@ -97,4 +97,33 @@ public final class AppFonts {
         }
         return (java.awt.Frame) w;
     }
+
+    /**
+     * Resolves the nearest showing Window ancestor (Frame or Dialog), falling back to a visible Frame.
+     * Ensures modal/non-modal popups never attach to an invisible owner or fall behind the main window.
+     */
+    public static java.awt.Window resolveWindowOwner(java.awt.Component c) {
+        java.awt.Window w = (c instanceof java.awt.Window win) ? win : javax.swing.SwingUtilities.getWindowAncestor(c);
+        while (w != null && !w.isShowing()) {
+            w = w.getOwner();
+        }
+        if (w != null) return w;
+        for (java.awt.Frame f : java.awt.Frame.getFrames()) {
+            if (f.isShowing()) return f;
+        }
+        return null;
+    }
+
+    /**
+     * Ensures a JDialog is raised above its owner and other application windows when shown.
+     */
+    public static void showDialogInFront(javax.swing.JDialog dlg) {
+        javax.swing.SwingUtilities.invokeLater(() -> {
+            if (dlg.isDisplayable()) {
+                dlg.toFront();
+                dlg.requestFocus();
+            }
+        });
+        dlg.setVisible(true);
+    }
 }

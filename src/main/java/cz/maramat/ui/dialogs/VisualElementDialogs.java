@@ -201,7 +201,7 @@ public final class VisualElementDialogs {
         dlg.setContentPane(root);
         dlg.pack();
         dlg.setLocationRelativeTo(owner);
-        dlg.setVisible(true);
+        cz.maramat.ui.AppFonts.showDialogInFront(dlg);
         return confirmed[0];
     }
 
@@ -426,74 +426,347 @@ public final class VisualElementDialogs {
         dlg.setContentPane(root);
         dlg.pack();
         dlg.setLocationRelativeTo(owner);
-        dlg.setVisible(true);
+        cz.maramat.ui.AppFonts.showDialogInFront(dlg);
         return confirmed[0];
     }
 
     /**
      * Triggers the runtime action on a Visual -> Vars block (BoolVar, IntVar, LongVar, FloatVar):
      * - Switch mode: immediately toggles between ValA and ValB.
-     * - Slider mode: opens a slider modal where closing/exiting commits the value.
+     * - Slider mode: opens a slider + numeric input modal; OK commits and forwards to PLC.
+     * - Dialog mode: opens a direct numeric/value input dialog; OK commits and forwards to PLC.
      */
-    public static void triggerXVarAction(Frame owner, BlockInstance xVarBlock, Runnable repaintCallback) {
+    public static void triggerXVarAction(java.awt.Window owner, BlockInstance xVarBlock, Runnable repaintCallback) {
+        triggerXVarAction(owner, xVarBlock, repaintCallback, null);
+    }
+
+    public static void triggerXVarAction(
+            java.awt.Window owner,
+            BlockInstance xVarBlock,
+            Runnable repaintCallback,
+            java.util.function.DoubleConsumer valueCommittedCallback
+    ) {
+        java.awt.Window effectiveOwner = cz.maramat.ui.AppFonts.resolveWindowOwner(owner);
         String inputType = xVarBlock.getCustomProperties().getOrDefault("InputType", "Switch");
         String curStr = xVarBlock.getCustomProperties().getOrDefault("CurrentValue", "0");
         PinInstance outPin = xVarBlock.getOutputs().getFirst();
+        DataType dt = outPin.getDataType();
 
         if ("Switch".equalsIgnoreCase(inputType)) {
             String valA = xVarBlock.getCustomProperties().getOrDefault("ValA", "0");
             String valB = xVarBlock.getCustomProperties().getOrDefault("ValB", "1");
             String nextVal = curStr.equals(valA) ? valB : valA;
-            xVarBlock.getCustomProperties().put("CurrentValue", nextVal);
-            outPin.setRuntimeValue(outPin.getDataType().toNumericValue(nextVal));
+            double numVal = dt.toNumericValue(nextVal);
+            xVarBlock.getCustomProperties().put("CurrentValue", formatXVarValue(dt, numVal));
+            outPin.setRuntimeValue(numVal);
+            if (valueCommittedCallback != null) valueCommittedCallback.accept(numVal);
             if (repaintCallback != null) repaintCallback.run();
+        } else if ("Dialog".equalsIgnoreCase(inputType)) {
+            showXVarInputDialog(effectiveOwner, xVarBlock, outPin, curStr, repaintCallback, valueCommittedCallback);
         } else {
-            // Slider GUI: exiting the slider sets the value
-            int min = parseIntSafe(xVarBlock.getCustomProperties().getOrDefault("ValA", xVarBlock.getCustomProperties().getOrDefault("SliderMin", "0")), 0);
-            int max = parseIntSafe(xVarBlock.getCustomProperties().getOrDefault("ValB", xVarBlock.getCustomProperties().getOrDefault("SliderMax", "100")), 100);
-            if (max <= min) max = min + 100;
-            int cur = Math.clamp((int) Math.round(outPin.getDataType().toNumericValue(curStr)), min, max);
+            showXVarSliderDialog(effectiveOwner, xVarBlock, outPin, curStr, repaintCallback, valueCommittedCallback);
+        }
+    }
 
-            JDialog sliderDlg = new JDialog(owner, xVarBlock.getName() + " - Slider (" + min + " .. " + max + ")", true);
-            JPanel p = new JPanel(new BorderLayout(8, 8));
-            p.setBorder(BorderFactory.createEmptyBorder(10, 12, 10, 12));
+    private static void showXVarInputDialog(
+            java.awt.Window owner,
+            BlockInstance xVarBlock,
+            PinInstance outPin,
+            String curStr,
+            Runnable repaintCallback,
+            java.util.function.DoubleConsumer valueCommittedCallback
+    ) {
+        DataType dt = outPin.getDataType();
+        JDialog dlg = new JDialog(owner, xVarBlock.getName() + " (" + dt.name() + ") - Set Value", java.awt.Dialog.ModalityType.APPLICATION_MODAL);
+        JPanel root = new JPanel(new BorderLayout(10, 10));
+        root.setBorder(BorderFactory.createEmptyBorder(12, 14, 12, 14));
 
-            JLabel valLbl = new JLabel("Value: " + cur);
-            JSlider slider = new JSlider(min, max, cur);
-            slider.setMajorTickSpacing(Math.max(1, (max - min) / 4));
-            slider.setPaintTicks(true);
-            slider.setPaintLabels(true);
-            slider.addChangeListener(e -> valLbl.setText("Value: " + slider.getValue()));
+        if (dt == DataType.BOOL) {
+            boolean curOn = dt.toNumericValue(curStr) != 0.0;
+            JLabel lbl = new JLabel("Current: " + (curOn ? "TRUE (1)" : "FALSE (0)"));
+            JPanel btnRow = new JPanel(new FlowLayout(FlowLayout.CENTER, 10, 4));
+            JButton onBtn = new JButton("Set TRUE (1)", VectorIcons.greenCheckIcon());
+            JButton offBtn = new JButton("Set FALSE (0)", VectorIcons.redCrossIcon());
+            onBtn.addActionListener(e -> {
+                commitXVarValue(xVarBlock, outPin, 1.0, repaintCallback, valueCommittedCallback);
+                dlg.dispose();
+            });
+            offBtn.addActionListener(e -> {
+                commitXVarValue(xVarBlock, outPin, 0.0, repaintCallback, valueCommittedCallback);
+                dlg.dispose();
+            });
+            btnRow.add(onBtn);
+            btnRow.add(offBtn);
+            root.add(lbl, BorderLayout.NORTH);
+            root.add(btnRow, BorderLayout.CENTER);
+        } else {
+            double curVal = dt.toNumericValue(curStr);
+            String initText = formatXVarValue(dt, curVal);
+            JTextField field = new JTextField(initText, 14);
+            field.selectAll();
 
-            Runnable commitValue = () -> {
-                String vStr = Integer.toString(slider.getValue());
-                xVarBlock.getCustomProperties().put("CurrentValue", vStr);
-                outPin.setRuntimeValue(outPin.getDataType().toNumericValue(vStr));
-                if (repaintCallback != null) repaintCallback.run();
-            };
+            JPanel inputRow = new JPanel(new BorderLayout(8, 0));
+            inputRow.add(new JLabel("New Value (" + dt.name() + "):"), BorderLayout.WEST);
+            inputRow.add(field, BorderLayout.CENTER);
+            root.add(inputRow, BorderLayout.CENTER);
 
-            sliderDlg.addWindowListener(new WindowAdapter() {
-                @Override
-                public void windowClosing(WindowEvent e) {
-                    commitValue.run();
+            JButton okBtn = new JButton("Set", VectorIcons.greenCheckIcon());
+            JButton cancelBtn = new JButton("Cancel", VectorIcons.redCrossIcon());
+            okBtn.addActionListener(e -> {
+                Double parsed = parseXVarInput(dt, field.getText());
+                if (parsed == null) {
+                    javax.swing.JOptionPane.showMessageDialog(
+                            dlg,
+                            "Invalid " + dt.name() + " value: '" + field.getText().trim() + "'",
+                            "Invalid Value",
+                            javax.swing.JOptionPane.WARNING_MESSAGE
+                    );
+                    field.requestFocusInWindow();
+                    field.selectAll();
+                    return;
                 }
+                commitXVarValue(xVarBlock, outPin, parsed, repaintCallback, valueCommittedCallback);
+                dlg.dispose();
             });
+            cancelBtn.addActionListener(e -> dlg.dispose());
 
-            JButton doneBtn = new JButton("Set & Close", VectorIcons.greenCheckIcon());
-            doneBtn.addActionListener(e -> {
-                commitValue.run();
-                sliderDlg.dispose();
-            });
+            JPanel btnBar = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+            btnBar.add(okBtn);
+            btnBar.add(cancelBtn);
+            root.add(btnBar, BorderLayout.SOUTH);
+            dlg.getRootPane().setDefaultButton(okBtn);
+        }
 
-            p.add(valLbl, BorderLayout.NORTH);
-            p.add(slider, BorderLayout.CENTER);
-            p.add(doneBtn, BorderLayout.SOUTH);
+        dlg.getRootPane().registerKeyboardAction(
+                e -> dlg.dispose(),
+                javax.swing.KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_ESCAPE, 0),
+                javax.swing.JComponent.WHEN_IN_FOCUSED_WINDOW
+        );
+        dlg.setContentPane(root);
+        dlg.pack();
+        dlg.setMinimumSize(new Dimension(280, 110));
+        dlg.setLocationRelativeTo(owner);
+        cz.maramat.ui.AppFonts.showDialogInFront(dlg);
+    }
 
-            sliderDlg.setContentPane(p);
-            sliderDlg.pack();
-            sliderDlg.setMinimumSize(new Dimension(300, 140));
-            sliderDlg.setLocationRelativeTo(owner);
-            sliderDlg.setVisible(true);
+    private static void showXVarSliderDialog(
+            java.awt.Window owner,
+            BlockInstance xVarBlock,
+            PinInstance outPin,
+            String curStr,
+            Runnable repaintCallback,
+            java.util.function.DoubleConsumer valueCommittedCallback
+    ) {
+        DataType dt = outPin.getDataType();
+        final double min = parseDoubleSafe(xVarBlock.getCustomProperties().getOrDefault("ValA", xVarBlock.getCustomProperties().getOrDefault("SliderMin", "0")), 0.0);
+        double rawMax = parseDoubleSafe(xVarBlock.getCustomProperties().getOrDefault("ValB", xVarBlock.getCustomProperties().getOrDefault("SliderMax", "100")), 100.0);
+        final double max = (rawMax <= min) ? (min + 100.0) : rawMax;
+        double cur = Math.max(min, Math.min(max, dt.toNumericValue(curStr)));
+
+        boolean directIntSlider = (dt == DataType.INT || dt == DataType.LONG) && (max - min) <= 10000.0 && min >= Integer.MIN_VALUE && max <= Integer.MAX_VALUE;
+        int sMin = directIntSlider ? (int) Math.round(min) : 0;
+        int sMax = directIntSlider ? (int) Math.round(max) : 1000;
+        int sCur = directIntSlider
+                ? Math.clamp((int) Math.round(cur), sMin, sMax)
+                : Math.clamp((int) Math.round(((cur - min) / (max - min)) * 1000.0), 0, 1000);
+
+        JDialog sliderDlg = new JDialog(owner, xVarBlock.getName() + " (" + dt.name() + ")", java.awt.Dialog.ModalityType.APPLICATION_MODAL);
+        JPanel root = new JPanel(new BorderLayout(10, 10));
+        root.setBorder(BorderFactory.createEmptyBorder(12, 14, 12, 14));
+
+        JTextField valueField = new JTextField(formatXVarValue(dt, cur), 10);
+        JPanel topRow = new JPanel(new BorderLayout(8, 0));
+        topRow.add(new JLabel("Value (" + dt.name() + "):"), BorderLayout.WEST);
+        topRow.add(valueField, BorderLayout.CENTER);
+
+        JCheckBox immediateChk = new JCheckBox(
+                "Update immediately",
+                "true".equalsIgnoreCase(xVarBlock.getCustomProperties().getOrDefault("SliderLive", "false"))
+        );
+        immediateChk.setToolTipText("Send updated value to simulation / PLC immediately as you drag or type");
+
+        JSlider slider = new JSlider(sMin, sMax, sCur);
+        final boolean[] syncing = {false};
+        final double[] lastCommitted = {Double.NaN};
+        java.util.function.DoubleConsumer commitIfChanged = val -> {
+            if (Double.isNaN(lastCommitted[0]) || Double.compare(lastCommitted[0], val) != 0) {
+                lastCommitted[0] = val;
+                commitXVarValue(xVarBlock, outPin, val, repaintCallback, valueCommittedCallback);
+            }
+        };
+
+        immediateChk.addActionListener(e -> {
+            boolean live = immediateChk.isSelected();
+            xVarBlock.getCustomProperties().put("SliderLive", live ? "true" : "false");
+            if (live) {
+                Double parsed = parseXVarInput(dt, valueField.getText());
+                if (parsed != null) {
+                    commitIfChanged.accept(parsed);
+                }
+            }
+        });
+
+        slider.addChangeListener(e -> {
+            if (syncing[0]) return;
+            syncing[0] = true;
+            try {
+                double val = directIntSlider
+                        ? slider.getValue()
+                        : min + (slider.getValue() / 1000.0) * (max - min);
+                if (dt == DataType.INT || dt == DataType.LONG) {
+                    val = Math.round(val);
+                }
+                valueField.setText(formatXVarValue(dt, val));
+                if (immediateChk.isSelected()) {
+                    commitIfChanged.accept(val);
+                }
+            } finally {
+                syncing[0] = false;
+            }
+        });
+
+        valueField.getDocument().addDocumentListener(new DocumentListener() {
+            private void syncSlider() {
+                if (syncing[0]) return;
+                Double parsed = parseXVarInput(dt, valueField.getText());
+                if (parsed == null) return;
+                syncing[0] = true;
+                try {
+                    double clamped = Math.max(min, Math.min(max, parsed));
+                    int pos = directIntSlider
+                            ? Math.clamp((int) Math.round(clamped), sMin, sMax)
+                            : Math.clamp((int) Math.round(((clamped - min) / (max - min)) * 1000.0), 0, 1000);
+                    slider.setValue(pos);
+                    if (immediateChk.isSelected()) {
+                        commitIfChanged.accept(parsed);
+                    }
+                } finally {
+                    syncing[0] = false;
+                }
+            }
+            @Override public void insertUpdate(DocumentEvent e) { syncSlider(); }
+            @Override public void removeUpdate(DocumentEvent e) { syncSlider(); }
+            @Override public void changedUpdate(DocumentEvent e) { syncSlider(); }
+        });
+
+        JPanel rangeRow = new JPanel(new BorderLayout());
+        rangeRow.add(new JLabel(formatXVarValue(dt, min)), BorderLayout.WEST);
+        rangeRow.add(new JLabel(formatXVarValue(dt, max)), BorderLayout.EAST);
+
+        JPanel center = new JPanel(new BorderLayout(0, 4));
+        center.add(slider, BorderLayout.CENTER);
+        center.add(rangeRow, BorderLayout.SOUTH);
+
+        JButton okBtn = new JButton("Set", VectorIcons.greenCheckIcon());
+        JButton cancelBtn = new JButton("Cancel", VectorIcons.redCrossIcon());
+        okBtn.addActionListener(e -> {
+            Double parsed = parseXVarInput(dt, valueField.getText());
+            if (parsed == null) {
+                javax.swing.JOptionPane.showMessageDialog(
+                        sliderDlg,
+                        "Invalid " + dt.name() + " value: '" + valueField.getText().trim() + "'",
+                        "Invalid Value",
+                        javax.swing.JOptionPane.WARNING_MESSAGE
+                );
+                valueField.requestFocusInWindow();
+                valueField.selectAll();
+                return;
+            }
+            commitXVarValue(xVarBlock, outPin, parsed, repaintCallback, valueCommittedCallback);
+            sliderDlg.dispose();
+        });
+        cancelBtn.addActionListener(e -> sliderDlg.dispose());
+
+        JPanel btnBar = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        btnBar.add(okBtn);
+        btnBar.add(cancelBtn);
+
+        JPanel bottomBar = new JPanel(new BorderLayout(8, 0));
+        bottomBar.add(immediateChk, BorderLayout.WEST);
+        bottomBar.add(btnBar, BorderLayout.EAST);
+
+        root.add(topRow, BorderLayout.NORTH);
+        root.add(center, BorderLayout.CENTER);
+        root.add(bottomBar, BorderLayout.SOUTH);
+
+        sliderDlg.getRootPane().setDefaultButton(okBtn);
+        sliderDlg.getRootPane().registerKeyboardAction(
+                e -> sliderDlg.dispose(),
+                javax.swing.KeyStroke.getKeyStroke(java.awt.event.KeyEvent.VK_ESCAPE, 0),
+                javax.swing.JComponent.WHEN_IN_FOCUSED_WINDOW
+        );
+        sliderDlg.setContentPane(root);
+        sliderDlg.pack();
+        sliderDlg.setMinimumSize(new Dimension(340, 155));
+        sliderDlg.setLocationRelativeTo(owner);
+        cz.maramat.ui.AppFonts.showDialogInFront(sliderDlg);
+    }
+
+    private static void commitXVarValue(
+            BlockInstance xVarBlock,
+            PinInstance outPin,
+            double numVal,
+            Runnable repaintCallback,
+            java.util.function.DoubleConsumer valueCommittedCallback
+    ) {
+        DataType dt = outPin.getDataType();
+        double normalized = switch (dt) {
+            case BOOL -> (numVal != 0.0) ? 1.0 : 0.0;
+            case INT -> (double) Math.round(numVal);
+            case LONG -> (double) Math.round(numVal);
+            case FLOAT -> numVal;
+        };
+        xVarBlock.getCustomProperties().put("CurrentValue", formatXVarValue(dt, normalized));
+        outPin.setRuntimeValue(normalized);
+        if (valueCommittedCallback != null) {
+            valueCommittedCallback.accept(normalized);
+        }
+        if (repaintCallback != null) {
+            repaintCallback.run();
+        }
+    }
+
+    private static Double parseXVarInput(DataType dt, String raw) {
+        if (raw == null) return null;
+        String t = raw.trim().replace(',', '.');
+        if (t.isEmpty()) return null;
+        try {
+            return switch (dt) {
+                case BOOL -> ("true".equalsIgnoreCase(t) || "on".equalsIgnoreCase(t) || "1".equals(t)) ? 1.0
+                        : (("false".equalsIgnoreCase(t) || "off".equalsIgnoreCase(t) || "0".equals(t)) ? 0.0 : null);
+                case INT -> (double) Integer.parseInt(t);
+                case LONG -> (double) Long.parseLong(t);
+                case FLOAT -> {
+                    double v = Double.parseDouble(t);
+                    yield Double.isFinite(v) ? v : null;
+                }
+            };
+        } catch (NumberFormatException ex) {
+            return null;
+        }
+    }
+
+    private static String formatXVarValue(DataType dt, double v) {
+        return switch (dt) {
+            case BOOL -> (v != 0.0) ? "1" : "0";
+            case INT -> Integer.toString((int) Math.round(v));
+            case LONG -> Long.toString(Math.round(v));
+            case FLOAT -> {
+                if (Math.abs(v - Math.rint(v)) < 1e-6 && Math.abs(v) < 1e9) {
+                    yield String.format(java.util.Locale.ROOT, "%.1f", v);
+                }
+                yield java.math.BigDecimal.valueOf(v).stripTrailingZeros().toPlainString();
+            }
+        };
+    }
+
+    private static double parseDoubleSafe(String raw, double def) {
+        if (raw == null || raw.isBlank()) return def;
+        try {
+            double v = Double.parseDouble(raw.trim().replace(',', '.'));
+            return Double.isFinite(v) ? v : def;
+        } catch (NumberFormatException e) {
+            return def;
         }
     }
 
@@ -595,7 +868,7 @@ public final class VisualElementDialogs {
         dlg.pack();
         dlg.setMinimumSize(new Dimension(420, Math.max(160, 90 + row * 40)));
         dlg.setLocationRelativeTo(owner);
-        dlg.setVisible(true);
+        cz.maramat.ui.AppFonts.showDialogInFront(dlg);
     }
 
     private static int parseIntSafe(String s, int fallback) {
