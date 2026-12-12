@@ -35,7 +35,10 @@ import javax.swing.JTextField;
 import javax.swing.JTextPane;
 import javax.swing.JWindow;
 import javax.swing.KeyStroke;
+import javax.swing.ListCellRenderer;
 import javax.swing.ListSelectionModel;
+import javax.swing.SwingConstants;
+import javax.swing.UIManager;
 import javax.swing.SpinnerNumberModel;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
@@ -143,6 +146,11 @@ public class StEditorPanel extends JPanel {
     private JList<StLanguageServer.CompletionItem> completionList;
     private DefaultListModel<StLanguageServer.CompletionItem> completionModel;
     private final Timer completionDebounce = new Timer(150, e -> triggerCompletion());
+    private final Timer stateChangedDebounce = new Timer(250, e -> fireStateChanged());
+    /** Document range edited since the last highlight pass; restyling covers only these lines. */
+    private int dirtyFrom = Integer.MAX_VALUE;
+    private int dirtyTo = -1;
+    private boolean fullHighlight = true;
     private Consumer<String> macroNavigator;
 
     private final JTextPane codePane = new JTextPane();
@@ -209,16 +217,21 @@ public class StEditorPanel extends JPanel {
             validateStCode();
         });
         highlightDebounce.setRepeats(false);
+        stateChangedDebounce.setRepeats(false);
 
         doc.addDocumentListener(new DocumentListener() {
             @Override
             public void insertUpdate(DocumentEvent e) {
+                markDirty(e.getOffset(), e.getOffset() + e.getLength());
                 onCodeEdited();
+                completionAfterEdit(e, true);
             }
 
             @Override
             public void removeUpdate(DocumentEvent e) {
+                markDirty(e.getOffset(), e.getOffset());
                 onCodeEdited();
+                completionAfterEdit(e, false);
             }
 
             @Override
@@ -334,6 +347,13 @@ public class StEditorPanel extends JPanel {
                         e.consume();
                         return;
                     } else if (e.getKeyCode() == KeyEvent.VK_ENTER || e.getKeyCode() == KeyEvent.VK_TAB) {
+                        // A word typed out in full needs no completion: Enter starts the next line.
+                        if (e.getKeyCode() == KeyEvent.VK_ENTER && typedWordMatchesSelection()) {
+                            hideCompletionPopup();
+                            insertNewlineWithIndent();
+                            e.consume();
+                            return;
+                        }
                         insertSelectedCompletion();
                         e.consume();
                         return;
@@ -347,31 +367,19 @@ public class StEditorPanel extends JPanel {
                     }
                 }
 
+                if (e.getKeyCode() == KeyEvent.VK_ESCAPE) {
+                    completionDebounce.stop();
+                }
+                if (e.getKeyCode() == KeyEvent.VK_ENTER && e.getModifiersEx() == 0) {
+                    insertNewlineWithIndent();
+                    e.consume();
+                    return;
+                }
+
                 // Manual trigger: Ctrl+Space or Alt+Space (NOT Cmd+Space on Mac)
                 if (e.getKeyCode() == KeyEvent.VK_SPACE && (e.isControlDown() || e.isAltDown())) {
                     triggerCompletion();
                     e.consume();
-                }
-            }
-
-            @Override
-            public void keyReleased(KeyEvent e) {
-                // Shortcuts such as Cmd+Z report their letter too; they are not typing.
-                if (e.isMetaDown() || e.isControlDown() || e.isAltDown()) return;
-                char c = e.getKeyChar();
-                if (Character.isLetterOrDigit(c) || c == '_') {
-                    if (completionWindow != null && completionWindow.isVisible()) {
-                        triggerCompletion();
-                    } else if (AppSettings.get().isStIntelliSenseEnabled() && AppSettings.get().isStAutoPopup()) {
-                        completionDebounce.setInitialDelay(AppSettings.get().getStPopupDelayMs());
-                        completionDebounce.restart();
-                    }
-                } else if (e.getKeyCode() == KeyEvent.VK_BACK_SPACE || e.getKeyCode() == KeyEvent.VK_DELETE) {
-                    if (completionWindow != null && completionWindow.isVisible()) {
-                        triggerCompletion();
-                    }
-                } else if (c == ';' || c == '\n' || c == ')') {
-                    hideCompletionPopup();
                 }
             }
         });
@@ -402,6 +410,11 @@ public class StEditorPanel extends JPanel {
         });
 
         codePane.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mousePressed(MouseEvent e) {
+                hideCompletionPopup();
+            }
+
             @Override
             public void mouseClicked(MouseEvent e) {
                 if (e.getClickCount() == 1 && (e.isControlDown() || e.isMetaDown())) {
@@ -627,6 +640,7 @@ public class StEditorPanel extends JPanel {
             applySyntaxStyles();
             applyThemeColors();
             if (highlightDebounce != null) {
+                fullHighlight = true;
                 highlightDebounce.restart();
             }
         }
@@ -965,6 +979,7 @@ public class StEditorPanel extends JPanel {
 
     public void setPage(Project project, Page page) {
         boolean samePage = page != null && page == this.page;
+        fullHighlight = true;
         completionDebounce.stop();
         highlightDebounce.stop();
         hideCompletionPopup();
@@ -1022,11 +1037,17 @@ public class StEditorPanel extends JPanel {
         this.redoFallback = redo;
     }
 
+    private boolean undoing;
+
     public void undo() {
         if (stUndoManager.canUndo()) {
+            undoing = true;
             try {
                 stUndoManager.undo();
-            } catch (CannotUndoException ignored) {}
+            } catch (CannotUndoException ignored) {
+            } finally {
+                undoing = false;
+            }
         } else if (undoFallback != null) {
             undoFallback.run();
         }
@@ -1034,9 +1055,13 @@ public class StEditorPanel extends JPanel {
 
     public void redo() {
         if (stUndoManager.canRedo()) {
+            undoing = true;
             try {
                 stUndoManager.redo();
-            } catch (CannotRedoException ignored) {}
+            } catch (CannotRedoException ignored) {
+            } finally {
+                undoing = false;
+            }
         } else if (redoFallback != null) {
             redoFallback.run();
         }
@@ -1063,9 +1088,8 @@ public class StEditorPanel extends JPanel {
 
     private void onCodeEdited() {
         if (suppressEvents || highlighting || page == null) return;
-        if (onStateChanged != null) {
-            onStateChanged.run();
-        }
+        // The window title, library and simulation follow once typing pauses, not per key.
+        if (onStateChanged != null) stateChangedDebounce.restart();
         String newCode = codePane.getText();
         page.setStCode(newCode);
         if (project != null) project.setDirty(true);
@@ -1179,6 +1203,16 @@ public class StEditorPanel extends JPanel {
         }
     }
 
+    private void fireStateChanged() {
+        if (onStateChanged != null) onStateChanged.run();
+    }
+
+    private void markDirty(int from, int to) {
+        if (highlighting) return;
+        dirtyFrom = Math.min(dirtyFrom, from);
+        dirtyTo = Math.max(dirtyTo, to);
+    }
+
     private void applySyntaxHighlighting() {
         if (highlighting) return;
         SwingUtilities.invokeLater(() -> {
@@ -1187,10 +1221,28 @@ public class StEditorPanel extends JPanel {
             try {
                 StyledDocument doc = codePane.getStyledDocument();
                 String text = doc.getText(0, doc.getLength());
-                doc.setCharacterAttributes(0, text.length(), styleDefault, true);
+                // Restyle only the edited lines unless the edit may have opened or closed a block comment.
+                int from = 0;
+                int to = text.length();
+                if (!fullHighlight && dirtyTo >= 0) {
+                    int a = Math.clamp(dirtyFrom, 0, text.length());
+                    int b = Math.clamp(dirtyTo, a, text.length());
+                    String around = text.substring(Math.max(0, a - 2), Math.min(text.length(), b + 2));
+                    if (!around.contains("*")) {
+                        from = text.lastIndexOf('\n', Math.max(0, a - 1)) + 1;
+                        int nl = text.indexOf('\n', b);
+                        to = nl < 0 ? text.length() : nl;
+                    }
+                }
+                fullHighlight = false;
+                dirtyFrom = Integer.MAX_VALUE;
+                dirtyTo = -1;
+                if (to > from) doc.setCharacterAttributes(from, to - from, styleDefault, true);
 
                 Matcher m = TOKEN_PATTERN.matcher(text);
                 while (m.find()) {
+                    if (m.end() <= from) continue;
+                    if (m.start() >= to) break;
                     int start = m.start();
                     int len = m.end() - start;
                     if (m.group(1) != null || m.group(2) != null || m.group(3) != null) {
@@ -1241,15 +1293,25 @@ public class StEditorPanel extends JPanel {
 
         updateDiagnosticHighlights();
 
+        int nVars = page.getStVariables().size();
         if (diagnostics.isEmpty()) {
-            statusLabel.setText("✔ ST Syntax OK  |  " + page.getStVariables().size() + " variable(s) declared");
-            statusLabel.setForeground(AppSettings.get().isDarkMode() ? new Color(0x81, 0xC7, 0x84) : new Color(0x1B, 0x5E, 0x20));
+            statusLabel.setIcon(null);
+            statusLabel.setText("No problems, " + nVars + (nVars == 1 ? " variable" : " variables"));
+            statusLabel.setForeground(UIManager.getColor("Label.disabledForeground"));
         } else {
             long errors = diagnostics.stream().filter(d -> d.severity() == StLanguageServer.Severity.ERROR).count();
             long warnings = diagnostics.stream().filter(d -> d.severity() == StLanguageServer.Severity.WARNING).count();
-            StLanguageServer.Diagnostic first = diagnostics.getFirst();
-            statusLabel.setText("✖ " + errors + " error(s), " + warnings + " warning(s) — Line " + first.line() + ": " + first.message());
-            statusLabel.setForeground(errors > 0 ? new Color(0xB7, 0x1C, 0x1C) : new Color(0xE6, 0x51, 0x00));
+            StLanguageServer.Diagnostic first = diagnostics.stream()
+                    .filter(d -> errors == 0 || d.severity() == StLanguageServer.Severity.ERROR).findFirst().orElse(diagnostics.getFirst());
+            cz.maramat.compiler.Problem.Severity sev = errors > 0 ? cz.maramat.compiler.Problem.Severity.ERROR
+                    : cz.maramat.compiler.Problem.Severity.WARNING;
+            statusLabel.setIcon(cz.maramat.ui.icons.VectorIcons.severityIcon(sev));
+            StringBuilder sb = new StringBuilder();
+            if (errors > 0) sb.append(errors).append(errors == 1 ? " error" : " errors");
+            if (warnings > 0) sb.append(sb.isEmpty() ? "" : ", ").append(warnings).append(warnings == 1 ? " warning" : " warnings");
+            sb.append(". Line ").append(first.line()).append(": ").append(first.message());
+            statusLabel.setText(sb.toString());
+            statusLabel.setForeground(UIManager.getColor("Label.foreground"));
         }
     }
 
@@ -1406,6 +1468,80 @@ public class StEditorPanel extends JPanel {
         } catch (Exception ignored) {}
     }
 
+    /**
+     * Suggestions follow what was typed into the document, so they work the same for the keyboard,
+     * input methods and dead keys. Pastes, undo and inserted completions do not open them.
+     */
+    private void completionAfterEdit(DocumentEvent e, boolean insert) {
+        if (suppressEvents || highlighting || undoing || page == null) return;
+        boolean visible = completionWindow != null && completionWindow.isVisible();
+        if (!insert) {
+            if (visible) SwingUtilities.invokeLater(this::triggerCompletion);
+            return;
+        }
+        char c;
+        try {
+            c = e.getLength() == 1 ? e.getDocument().getText(e.getOffset(), 1).charAt(0) : 0;
+        } catch (BadLocationException ex) {
+            return;
+        }
+        if (!Character.isLetterOrDigit(c) && c != '_') {
+            hideCompletionPopup();
+            return;
+        }
+        SwingUtilities.invokeLater(() -> {
+            if (completionSuppressedAtCaret()) {
+                hideCompletionPopup();
+            } else if (completionWindow != null && completionWindow.isVisible()) {
+                triggerCompletion();
+            } else if (AppSettings.get().isStIntelliSenseEnabled() && AppSettings.get().isStAutoPopup()) {
+                completionDebounce.setInitialDelay(AppSettings.get().getStPopupDelayMs());
+                completionDebounce.restart();
+            }
+        });
+    }
+
+    private static final Pattern INDENT_AFTER = Pattern.compile(
+            "(?i)(?:\\b(?:THEN|DO|ELSE|OF|REPEAT)|^\\s*(?:VAR|VAR_INPUT|VAR_OUTPUT|VAR_IN_OUT|VAR_GLOBAL))\\s*$");
+    private static final Pattern CASE_LABEL = Pattern.compile("^\\s*[^:;=]+:\\s*$");
+
+    /** Enter keeps the line's indentation and goes one level deeper after a block opener. */
+    private void insertNewlineWithIndent() {
+        String text = codePane.getText();
+        int caret = codePane.getSelectionStart();
+        int lineStart = text.lastIndexOf('\n', Math.max(0, caret - 1)) + 1;
+        if (caret == 0) lineStart = 0;
+        String before = text.substring(lineStart, caret);
+        int ws = 0;
+        while (ws < before.length() && (before.charAt(ws) == ' ' || before.charAt(ws) == '\t')) ws++;
+        String indent = before.substring(0, ws);
+        String code = before;
+        int comment = code.indexOf("//");
+        if (comment >= 0) code = code.substring(0, comment);
+        code = code.replaceAll("\\(\\*.*?\\*\\)", "");
+        // CASE labels such as "1:" or "ELSE" open a level too, but a declaration "x : INT;" does not.
+        if (INDENT_AFTER.matcher(code).find() || CASE_LABEL.matcher(code).matches()) indent += "    ";
+        codePane.replaceSelection("\n" + indent);
+    }
+
+    /** True inside comments, strings and numbers, where suggestions only get in the way. */
+    private boolean completionSuppressedAtCaret() {
+        int caret = codePane.getCaretPosition();
+        String text = codePane.getText();
+        String prefix = StLanguageServer.extractPrefix(text, caret);
+        if (!prefix.isEmpty() && Character.isDigit(prefix.charAt(0))) return true;
+        int start = caret - prefix.length();
+        if (start > 0 && text.charAt(start - 1) == '#') return true; // 16#FF
+        return StLanguageServer.isInCommentOrString(text, caret);
+    }
+
+    private boolean typedWordMatchesSelection() {
+        StLanguageServer.CompletionItem item = completionList != null ? completionList.getSelectedValue() : null;
+        if (item == null) return false;
+        String prefix = StLanguageServer.extractPrefix(codePane.getText(), codePane.getCaretPosition());
+        return prefix.equalsIgnoreCase(item.insertText());
+    }
+
     private void hideCompletionPopup() {
         completionDebounce.stop();
         if (completionWindow != null && completionWindow.isVisible()) {
@@ -1432,8 +1568,24 @@ public class StEditorPanel extends JPanel {
         } catch (BadLocationException ignored) {}
     }
 
+    private Consumer<String> globalNavigator;
+
+    /** Called with a tag or register name on Cmd+click, to show where it is used. */
+    public void setGlobalNavigator(Consumer<String> navigator) {
+        this.globalNavigator = navigator;
+    }
+
+    private boolean isProjectGlobal(String token) {
+        return project != null && globalNavigator != null && !StLanguageServer.isHardwareIo(token)
+                && project.getGlobalSymbols().containsKey(token.toUpperCase(java.util.Locale.ROOT));
+    }
+
     private void jumpToDeclaration(String token) {
         if (page == null || token == null || token.isBlank()) return;
+        if (isProjectGlobal(token) && page.getStVariables().stream().noneMatch(v -> v.getName().equalsIgnoreCase(token))) {
+            globalNavigator.accept(token);
+            return;
+        }
 
         // 1. Check if token matches a declared variable
         List<StVariable> vars = page.getStVariables();
@@ -1479,6 +1631,7 @@ public class StEditorPanel extends JPanel {
 
     private boolean isDeclarationTarget(String token) {
         if (token == null || token.isBlank() || page == null) return false;
+        if (isProjectGlobal(token)) return true;
         for (StVariable v : page.getStVariables()) {
             if (v.getName().equalsIgnoreCase(token)) return true;
         }
@@ -1772,27 +1925,55 @@ public class StEditorPanel extends JPanel {
         }
     }
 
-    private static final class CompletionCellRenderer extends DefaultListCellRenderer {
-        private static final Color VAR = new Color(0x6A1B9A), IO = new Color(0xD84315), FN = new Color(0x00695C),
-                FB = new Color(0x1565C0), KW = new Color(0x0D47A1), SNIP = new Color(0x2E7D32);
+    /** One suggestion: a coloured kind tag, the name, and its type or signature in grey on the right. */
+    private static final class CompletionCellRenderer extends JPanel implements ListCellRenderer<StLanguageServer.CompletionItem> {
+        private static final Color VAR = new Color(0x8E24AA), GLOBAL = new Color(0x00838F), IO = new Color(0xE65100),
+                FN = new Color(0x00897B), FB = new Color(0x1E88E5), KW = new Color(0x3949AB), SNIP = new Color(0x43A047);
+        private final JLabel kind = new JLabel();
+        private final JLabel name = new JLabel();
+        private final JLabel detail = new JLabel();
+
+        CompletionCellRenderer() {
+            super(new BorderLayout(AppFonts.scaled(6), 0));
+            setBorder(BorderFactory.createEmptyBorder(0, AppFonts.scaled(4), 0, AppFonts.scaled(8)));
+            kind.setHorizontalAlignment(SwingConstants.CENTER);
+            kind.setPreferredSize(new Dimension(AppFonts.scaled(34), 1));
+            kind.setFont(AppFonts.canvasMono(9.5f).deriveFont(Font.BOLD));
+            kind.setOpaque(false);
+            JPanel left = new JPanel(new BorderLayout(AppFonts.scaled(6), 0));
+            left.setOpaque(false);
+            left.add(kind, BorderLayout.WEST);
+            left.add(name, BorderLayout.CENTER);
+            add(left, BorderLayout.CENTER);
+            add(detail, BorderLayout.EAST);
+        }
 
         @Override
-        public Component getListCellRendererComponent(JList<?> list, Object value, int index, boolean isSelected, boolean cellHasFocus) {
-            super.getListCellRendererComponent(list, value, index, isSelected, cellHasFocus);
-            if (value instanceof StLanguageServer.CompletionItem item) {
-                String badge;
-                Color c;
-                switch (item.kind()) {
-                    case VARIABLE -> { badge = "[VAR]"; c = VAR; }
-                    case HARDWARE_IO -> { badge = "[I/O]"; c = IO; }
-                    case FUNCTION -> { badge = "[FN]"; c = FN; }
-                    case FUNCTION_BLOCK -> { badge = "[FB]"; c = FB; }
-                    case KEYWORD -> { badge = "[KW]"; c = KW; }
-                    default -> { badge = "[SNIP]"; c = SNIP; }
-                }
-                setText(badge + " " + item.label() + "  \u2014 " + item.detail());
-                if (!isSelected) setForeground(c);
+        public Component getListCellRendererComponent(JList<? extends StLanguageServer.CompletionItem> list,
+                                                      StLanguageServer.CompletionItem item, int index, boolean isSelected, boolean cellHasFocus) {
+            String tag;
+            Color c;
+            switch (item.kind()) {
+                case VARIABLE -> { tag = "VAR"; c = VAR; }
+                case GLOBAL -> { tag = "TAG"; c = GLOBAL; }
+                case HARDWARE_IO -> { tag = "I/O"; c = IO; }
+                case FUNCTION -> { tag = "FN"; c = FN; }
+                case FUNCTION_BLOCK -> { tag = "FB"; c = FB; }
+                case KEYWORD -> { tag = "KW"; c = KW; }
+                default -> { tag = "SNIP"; c = SNIP; }
             }
+            Color bg = isSelected ? list.getSelectionBackground() : list.getBackground();
+            Color fg = isSelected ? list.getSelectionForeground() : list.getForeground();
+            setBackground(bg);
+            kind.setText(tag);
+            kind.setForeground(isSelected ? fg : c);
+            name.setFont(list.getFont());
+            name.setText(item.label());
+            name.setForeground(fg);
+            detail.setFont(list.getFont().deriveFont(list.getFont().getSize2D() - 1f));
+            detail.setText(item.detail());
+            detail.setForeground(isSelected ? fg : UIManager.getColor("Label.disabledForeground"));
+            setToolTipText(item.doc());
             return this;
         }
     }

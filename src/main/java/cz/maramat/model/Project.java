@@ -329,6 +329,43 @@ public class Project {
         }
     }
 
+    private static final java.util.regex.Pattern HARDWARE_NAME =
+            java.util.regex.Pattern.compile("(?i)(DI|DO|DIO|AI|AO|PWM|SOFTPWM)\\d+");
+
+    /**
+     * Names every page shares, keyed in upper case: tags with their type, register names of
+     * ReadReg and WriteReg blocks, ladder coil operands, REG_0..REG_15 and M0..M15. Board pins
+     * are not included; they are read and written through the I/O instructions instead.
+     */
+    public Map<String, DataType> getGlobalSymbols() {
+        Map<String, DataType> out = new java.util.LinkedHashMap<>();
+        for (int i = 0; i < 16; i++) out.put("REG_" + i, DataType.INT);
+        for (int i = 0; i < 16; i++) out.put("M" + i, DataType.BOOL);
+        for (Page page : pages) {
+            for (BlockInstance b : page.getAllBlockInstances()) {
+                String reg = b.getCustomProperties().get("RegisterName");
+                if (reg == null || reg.isBlank()) continue;
+                DataType dt = DataType.INT;
+                if (b.getDefinitionId().endsWith("ReadReg") && !b.getOutputs().isEmpty()) dt = b.getOutputs().getFirst().getDataType();
+                if (b.getDefinitionId().endsWith("WriteReg") && b.getInputs().size() > 1) dt = b.getInputs().get(1).getDataType();
+                out.putIfAbsent(reg.trim().toUpperCase(java.util.Locale.ROOT), dt);
+            }
+            for (LadderRung r : page.getRungs()) {
+                for (LadderElement c : r.getCoils()) {
+                    String op = c.getOperand();
+                    if (op == null || op.isBlank() || HARDWARE_NAME.matcher(op.trim()).matches()) continue;
+                    DataType dt = c.getKind() == LadderElement.Kind.ANALOG_COIL ? DataType.INT : DataType.BOOL;
+                    out.putIfAbsent(op.trim().toUpperCase(java.util.Locale.ROOT), dt);
+                }
+            }
+        }
+        // Declared tags win over types guessed from their users.
+        for (Map.Entry<String, DataType> t : symbolicTags.entrySet()) {
+            out.put(t.getKey().trim().toUpperCase(java.util.Locale.ROOT), t.getValue());
+        }
+        return out;
+    }
+
     /**
      * Collects all virtual registers, memory bits, and symbolic tags known across all FBD, LD, and ST pages.
      */

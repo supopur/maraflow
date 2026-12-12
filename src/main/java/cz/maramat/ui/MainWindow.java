@@ -252,10 +252,17 @@ public class MainWindow extends JFrame {
                 editorToolbar.updateSimState(simEngine.getState());
                 plcLogPanel.appendLog("Simulation / Watch stopped due to ST edit.");
             }
-            libraryTreePanel.rebuildTree();
+            // Only a macro's declarations change what the library offers.
+            Page active = getActivePage();
+            if (active != null && active.isMacro()) libraryTreePanel.rebuildTree();
             refreshTitles();
         });
         stEditorPanel.setUndoFallback(() -> performUndo(1), () -> performRedo(1));
+        stEditorPanel.setGlobalNavigator(name -> {
+            boolean tag = project.getSymbolicTags().keySet().stream().anyMatch(t -> t.equalsIgnoreCase(name));
+            openCrossReference(new cz.maramat.model.xref.CrossReference.Symbol(
+                    tag ? cz.maramat.model.xref.CrossReference.SymbolKind.TAG : cz.maramat.model.xref.CrossReference.SymbolKind.REGISTER, name));
+        });
         stEditorPanel.setMacroNavigator(macroName -> editListener.onInspectMacroPage(macroName));
 
         JScrollPane fbdScroll = new JScrollPane(fbdCanvas);

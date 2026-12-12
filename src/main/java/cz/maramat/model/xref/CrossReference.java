@@ -159,6 +159,12 @@ public final class CrossReference {
                 }
                 blocksByPage.put(p.getName(), m);
             }
+            // Ladder coil names and other shared memory that are not declared as tags.
+            for (String n : project.getAllKnownRegisterAndTagNames()) {
+                String low = n.toLowerCase(Locale.ROOT);
+                if (tags.containsKey(low) || REG.matcher(n).matches() || MEM.matcher(n).matches() || BOARD.matcher(n).matches()) continue;
+                registers.putIfAbsent(low, n);
+            }
         }
 
         String registerName(String v) {

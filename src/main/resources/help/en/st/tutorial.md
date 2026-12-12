@@ -47,5 +47,8 @@ Pump_TON(IN := DI0, PT := 1500, Q => DO0);
 ## Editor Features
 
 - **Variable Table Sync**: Editing `VAR` / `VAR_INPUT` / `VAR_OUTPUT` / `VAR_TEMP` blocks updates the Variable Declaration Table automatically, and vice versa.
-- **Autocomplete (`Ctrl+Space` / `Alt+Space`)**: Suggests declared variables, hardware I/O (`DI0`, `DO0`, `AI0`, `AO0`, `PWM0`, `M0`, `REG_0`), built-in functions, standard function blocks, and code snippets.
+- **Autocomplete**: Suggestions open as you type and on `Alt+Space`: declared variables, project tags and registers, hardware I/O (`DI0`, `DO0`, `AI0`, `AO0`, `PWM0`, `M0`, `REG_0`), built-in functions, standard function blocks and snippets. They stay closed in comments, strings and numbers. `Tab` or `Enter` inserts; `Enter` after a word typed in full starts a new line.
+- **Project tags**: Tags from **Project > Tags**, register names of ReadReg and WriteReg blocks and ladder coil names are shared with ST. Reading or assigning them in ST uses the same value the other pages see.
+- **Go to Definition**: `Cmd+click` / `Ctrl+click` a variable to select its declaration; on a tag or register it opens the cross reference.
+- **Indentation**: `Enter` keeps the indentation and adds a level after `THEN`, `DO`, `ELSE`, `OF`, `REPEAT`, `VAR` and `CASE` labels.
 - **F1 Help**: Press `F1` with the cursor on any ST keyword (`VAR`, `IF`, `CASE`, `FOR`, `WHILE`, `REPEAT`, `RETURN`, `EXIT`) to jump to its reference entry in [ST Keywords Reference](help:st/keywords).

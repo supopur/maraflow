@@ -1569,6 +1569,11 @@ public final class MflwEmitter {
             public int getOrAllocGlobalSlot(String name, DataType dt) {
                 return getOrAllocRegSlot(name, dt);
             }
+
+            @Override
+            public DataType projectGlobalType(String upperName) {
+                return projectGlobals().get(upperName);
+            }
         });
 
         // Copy VAR_OUTPUT slots -> FBD block output pin slots
@@ -1648,7 +1653,22 @@ public final class MflwEmitter {
             public int getOrAllocGlobalSlot(String name, DataType dt) {
                 return getOrAllocRegSlot(name, dt);
             }
+
+            @Override
+            public DataType projectGlobalType(String upperName) {
+                return projectGlobals().get(upperName);
+            }
         });
+    }
+
+    private Map<String, DataType> projectGlobalsCache;
+
+    /** Tags, registers, ladder coil names and memory bits, shared by every page. */
+    private Map<String, DataType> projectGlobals() {
+        if (projectGlobalsCache == null) {
+            projectGlobalsCache = currentProject == null ? Map.of() : currentProject.getGlobalSymbols();
+        }
+        return projectGlobalsCache;
     }
 
     private int getOrAllocRegSlot(String name, DataType dt) {

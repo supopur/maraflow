@@ -23,6 +23,11 @@ final class StBytecodeCompiler {
         void emitIoReadPrefix(String name, int slotId);
         void emitIoWriteSuffix(String name, int slotId);
         int getOrAllocGlobalSlot(String name, DataType dt);
+
+        /** The type of a project-wide name such as a tag or a register, or null if the name is not one. */
+        default DataType projectGlobalType(String upperName) {
+            return null;
+        }
     }
 
     private enum Tok {
@@ -219,6 +224,13 @@ final class StBytecodeCompiler {
                         DataType dt = upper.startsWith("DO") || upper.startsWith("DIO") ? DataType.BOOL : DataType.INT;
                         dstSlot = allocator.getOrAllocGlobalSlot(upper, dt);
                         varSlots.put(upper, dstSlot);
+                    }
+                    if (dstSlot == null) {
+                        DataType gt = allocator.projectGlobalType(upper);
+                        if (gt != null) {
+                            dstSlot = allocator.getOrAllocGlobalSlot(upper, gt);
+                            varSlots.put(upper, dstSlot);
+                        }
                     }
                     if (dstSlot != null) {
                         writeWord(NativeMaraVm.OP_MOV, 0, NativeMaraVm.SLOT_ALWAYS_ENABLED, dstSlot, valSlot);
@@ -571,6 +583,12 @@ final class StBytecodeCompiler {
                 int slot = allocator.getOrAllocGlobalSlot(name, dt);
                 varSlots.put(name, slot);
                 allocator.emitIoReadPrefix(name, slot);
+                return slot;
+            }
+            DataType gt = allocator.projectGlobalType(name);
+            if (gt != null) {
+                int slot = allocator.getOrAllocGlobalSlot(name, gt);
+                varSlots.put(name, slot);
                 return slot;
             }
             int fallback = allocator.allocTempSlot(DataType.INT);

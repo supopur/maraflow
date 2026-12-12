@@ -10,6 +10,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -46,6 +47,8 @@ public final class StLanguageServer {
     public enum CompletionKind {
         KEYWORD,
         VARIABLE,
+        /** A project tag, register or ladder memory name shared by every page. */
+        GLOBAL,
         HARDWARE_IO,
         FUNCTION,
         FUNCTION_BLOCK,
@@ -69,6 +72,7 @@ public final class StLanguageServer {
         private static int kindPriority(CompletionKind k) {
             return switch (k) {
                 case VARIABLE -> 0;
+                case GLOBAL -> 1;
                 case HARDWARE_IO -> 1;
                 case FUNCTION -> 2;
                 case FUNCTION_BLOCK -> 3;
@@ -274,6 +278,7 @@ public final class StLanguageServer {
                     known.add(p.getName().toUpperCase(Locale.ROOT));
                 }
             }
+            known.addAll(project.getGlobalSymbols().keySet());
         }
 
         String stripped = stripCommentsAndStrings(code);
@@ -296,9 +301,42 @@ public final class StLanguageServer {
 
                 // Unknown identifier warning
                 diags.add(new Diagnostic(lineIdx + 1, m.start(), m.end(), Severity.WARNING,
-                        "Undeclared identifier '" + id + "'. Add it to the variable table above.", "UNDECLARED_ID"));
+                        "Undeclared identifier '" + id + "'", "UNDECLARED_ID"));
             }
         }
+    }
+
+    /** True when the offset sits in a comment or a string literal. */
+    public static boolean isInCommentOrString(String code, int offset) {
+        if (code == null || offset <= 0) return false;
+        int n = Math.min(offset, code.length());
+        int i = 0;
+        while (i < n) {
+            char c = code.charAt(i);
+            char next = i + 1 < code.length() ? code.charAt(i + 1) : '\0';
+            int end;
+            if (c == '/' && next == '/') {
+                end = code.indexOf('\n', i);
+                if (end < 0) end = code.length();
+            } else if (c == '(' && next == '*') {
+                end = code.indexOf("*)", i + 2);
+                end = end < 0 ? code.length() + 1 : end + 2;
+            } else if (c == '/' && next == '*') {
+                end = code.indexOf("*/", i + 2);
+                end = end < 0 ? code.length() + 1 : end + 2;
+            } else if (c == '\'') {
+                end = code.indexOf('\'', i + 1);
+                int nl = code.indexOf('\n', i + 1);
+                if (end < 0 || (nl >= 0 && nl < end)) end = nl < 0 ? code.length() + 1 : nl;
+                else end = end + 1;
+            } else {
+                i++;
+                continue;
+            }
+            if (offset <= end && offset > i) return true;
+            i = Math.max(end, i + 1);
+        }
+        return false;
     }
 
     public static boolean isHardwareIo(String word) {
@@ -422,6 +460,21 @@ public final class StLanguageServer {
             }
         }
         if (project != null) {
+            Map<String, String> tagNames = new java.util.HashMap<>();
+            for (String t : project.getSymbolicTags().keySet()) tagNames.put(t.toUpperCase(Locale.ROOT), t);
+            Map<String, String> spelled = new java.util.HashMap<>();
+            for (String n : project.getAllKnownRegisterAndTagNames()) spelled.putIfAbsent(n.toUpperCase(Locale.ROOT), n);
+            for (Map.Entry<String, cz.maramat.model.DataType> g : project.getGlobalSymbols().entrySet()) {
+                if (isHardwareIo(g.getKey())) continue; // REG_n and Mn are in the static list
+                String name = tagNames.getOrDefault(g.getKey(), spelled.getOrDefault(g.getKey(), g.getKey()));
+                int m = matchRank(name.toLowerCase(Locale.ROOT), prefix);
+                if (m < 0) continue;
+                boolean tag = tagNames.containsKey(g.getKey());
+                String desc = tag ? project.getSymbolicTagDescriptions().getOrDefault(name, "") : "";
+                CompletionItem it = new CompletionItem(name, name, CompletionKind.GLOBAL,
+                        (tag ? "Tag " : "Register ") + g.getValue(), desc.isBlank() ? (tag ? "Project tag" : "Shared register") : desc);
+                (m == 0 ? startsWith : contains).add(it);
+            }
             for (Page p : project.getPages()) {
                 if (!p.isMacro()) continue;
                 String mName = p.getCleanName();
@@ -633,6 +686,19 @@ public final class StLanguageServer {
             }
         }
 
+        if (project != null) {
+            for (Map.Entry<String, cz.maramat.model.DataType> tag : project.getSymbolicTags().entrySet()) {
+                if (!tag.getKey().equalsIgnoreCase(t)) continue;
+                String d = project.getSymbolicTagDescriptions().getOrDefault(tag.getKey(), "");
+                return "<html><b>Tag:</b> " + tag.getKey() + "<br><b>Type:</b> " + tag.getValue()
+                        + (d.isBlank() ? "" : "<br>" + escapeHtml(d)) + "</html>";
+            }
+            cz.maramat.model.DataType g = isHardwareIo(upper) ? null : project.getGlobalSymbols().get(upper);
+            if (g != null) {
+                return "<html><b>Register:</b> " + t + "<br><b>Type:</b> " + g + "<br>Shared with the other pages.</html>";
+            }
+        }
+
         // Check Hardware I/O
         if (DI_PAT.matcher(upper).matches()) {
             return "<html><b>Digital Input:</b> " + upper + "<br><b>Type:</b> BOOL<br>24V DC opto-isolated industrial input channel.</html>";
@@ -672,6 +738,10 @@ public final class StLanguageServer {
         }
 
         return null;
+    }
+
+    private static String escapeHtml(String s) {
+        return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
     }
 
     /**
