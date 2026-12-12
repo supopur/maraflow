@@ -446,7 +446,7 @@ public class MainWindow extends JFrame {
         projectOpen = false;
         homeScreenPanel.setRecentFiles(recentFiles);
         rootCardLayout.show(rootCardPanel, CARD_HOME);
-        setTitle("Maraflow V" + Project.VERSION + " - PLC Programming Environment");
+        setTitle("Maraflow V" + cz.maramat.update.UpdateClient.displayVersion(Project.VERSION) + " - PLC Programming Environment");
     }
 
     private void loadProjectIntoWorkspace(Project newProj) {
@@ -602,7 +602,7 @@ public class MainWindow extends JFrame {
 
     private void refreshTitles() {
         if (!projectOpen) {
-            setTitle("Maraflow V" + Project.VERSION + " - PLC Programming Environment");
+            setTitle("Maraflow V" + cz.maramat.update.UpdateClient.displayVersion(Project.VERSION) + " - PLC Programming Environment");
             return;
         }
         setTitle(project.formatWindowTitle());
@@ -633,7 +633,7 @@ public class MainWindow extends JFrame {
 
     private void showAbout() {
         JOptionPane.showMessageDialog(this,
-                "Maraflow V" + Project.VERSION + "\nFBD, Ladder and Structured Text PLC IDE\nTarget: STM32F407, FreeRTOS bytecode VM",
+                "Maraflow V" + cz.maramat.update.UpdateClient.displayVersion(Project.VERSION) + "\nFBD, Ladder and Structured Text PLC IDE\nTarget: STM32F407, FreeRTOS bytecode VM",
                 "About Maraflow", JOptionPane.INFORMATION_MESSAGE);
     }
 

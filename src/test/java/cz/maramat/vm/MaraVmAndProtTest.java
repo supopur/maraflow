@@ -67,7 +67,7 @@ class MaraVmAndProtTest {
 
     @Test
     void kyvadlovyProvozStMacroCompilesAndRunsOnNativeCMaraVm() throws Exception {
-        File mflFile = new File("/Users/matoussmekal/Downloads/Kyvadlovy provoz.mfl");
+        File mflFile = new File(System.getProperty("user.home"), "Downloads/Kyvadlovy provoz.mfl");
         if (!mflFile.exists()) return;
 
         Project proj = MflProjectSerializer.loadProject(mflFile);

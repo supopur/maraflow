@@ -51,6 +51,11 @@ public final class FirmwareCheck {
         client = c;
     }
 
+    /** The app's update client, or null in a build without an update key. */
+    public static UpdateClient client() {
+        return client;
+    }
+
     public static String productId(int modelId) {
         return String.format(Locale.ROOT, "firmware-%04x", modelId & 0xFFFF);
     }

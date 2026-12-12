@@ -1,5 +1,5 @@
 param(
-    [string]$AppVersion = "1.0.0",
+    [string]$AppVersion = "",
     [switch]$Zip,
     [switch]$SkipInstaller
 )
@@ -7,6 +7,7 @@ param(
 $ErrorActionPreference = "Stop"
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $ScriptDir
+if (-not $AppVersion) { $AppVersion = (Get-Content (Join-Path $ScriptDir "VERSION") -Raw).Trim() }
 
 $AppName = "MaraFlow"
 $MainClass = "cz.maramat.Main"

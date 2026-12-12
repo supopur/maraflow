@@ -2,10 +2,11 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-F407_DIR="${F407_DIR:-/Users/matoussmekal/CLionProjects/F407PLC}"
+# Firmware checkout holding mara_vm.c; override with F407_DIR=/path/to/F407PLC
+F407_DIR="${F407_DIR:-$HOME/CLionProjects/F407PLC}"
 
 if [ ! -f "$F407_DIR/Core/Src/mara_vm.c" ]; then
-    echo "Error: F407PLC mara_vm.c not found at $F407_DIR/Core/Src/mara_vm.c" >&2
+    echo "Error: F407PLC mara_vm.c not found at $F407_DIR/Core/Src/mara_vm.c (set F407_DIR)" >&2
     exit 1
 fi
 

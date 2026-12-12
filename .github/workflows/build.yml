@@ -14,13 +14,15 @@ jobs:
     outputs:
       app_version: ${{ steps.ver.outputs.app_version }}
     steps:
+      - uses: actions/checkout@v4
       - id: ver
         run: |
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            echo "app_version=${GITHUB_REF#refs/tags/v}" >> "$GITHUB_OUTPUT"
-          else
-            echo "app_version=1.0.0" >> "$GITHUB_OUTPUT"
+          version="$(tr -d '[:space:]' < VERSION)"
+          if [[ "${GITHUB_REF}" == refs/tags/v* && "${GITHUB_REF#refs/tags/v}" != "$version" ]]; then
+            echo "::error::tag ${GITHUB_REF#refs/tags/} does not match VERSION ($version)"
+            exit 1
           fi
+          echo "app_version=$version" >> "$GITHUB_OUTPUT"
 
   linux-appimage:
     needs: version

@@ -4,6 +4,7 @@ import cz.maramat.comm.MaraProtClient;
 import cz.maramat.comm.MaraTransport;
 import cz.maramat.ui.AppFonts;
 import cz.maramat.ui.icons.VectorIcons;
+import cz.maramat.update.FirmwareCheck;
 import cz.maramat.update.UpdateClient;
 import cz.maramat.update.UpdateManifest;
 
@@ -43,6 +44,7 @@ import java.util.function.Consumer;
 public class DfuFirmwareUpdateDialog extends JDialog {
 
     private static final String CONFIGURED_CONNECTION = "Configured connection (Communication Settings)";
+    private static final int DUINO_S_MODEL_ID = 0x0407;
 
     private final Consumer<String> logSink;
     private JComboBox<String> portBox;
@@ -51,8 +53,11 @@ public class DfuFirmwareUpdateDialog extends JDialog {
     private JTextArea outputArea;
     private JButton enterDfuBtn;
     private JButton flashBtn;
-    private final Path verifiedFile;
-    private final UpdateManifest.Artifact verifiedArtifact;
+    private JButton downloadBtn;
+    private JLabel serverLbl;
+    // the image last checked against the signed manifest; re-checked right before flashing
+    private Path verifiedFile;
+    private UpdateManifest.Artifact verifiedArtifact;
     private final String verifiedNote;
 
     public DfuFirmwareUpdateDialog(Frame owner, Consumer<String> logSink) {
@@ -105,7 +110,7 @@ public class DfuFirmwareUpdateDialog extends JDialog {
         gbc.gridx = 2; gbc.weightx = 0;
         top.add(enterDfuBtn, gbc);
 
-        fwFileField = new JTextField(verifiedFile != null ? verifiedFile.toString() : findDefaultFirmwarePath(), 28);
+        fwFileField = new JTextField(verifiedFile != null ? verifiedFile.toString() : "", 28);
         JButton browseBtn = new JButton("Browse...");
         browseBtn.addActionListener(e -> actionBrowseFile());
 
@@ -122,7 +127,21 @@ public class DfuFirmwareUpdateDialog extends JDialog {
         gbc.gridx = 2; gbc.weightx = 0;
         top.add(browseBtn, gbc);
 
+        UpdateClient updates = FirmwareCheck.client();
+        serverLbl = new JLabel(updates == null ? "Not available in this build (no update key)." : "Checking...");
+        downloadBtn = new JButton("Download Latest");
+        downloadBtn.setToolTipText("Downloads the newest Duino - S firmware from the Maramat update server and checks its signature");
+        downloadBtn.setEnabled(false);
+        downloadBtn.addActionListener(e -> actionDownloadLatest());
+        gbc.gridx = 0; gbc.gridy = 3; gbc.weightx = 0;
+        top.add(new JLabel("Update server:"), gbc);
+        gbc.gridx = 1; gbc.weightx = 1.0;
+        top.add(serverLbl, gbc);
+        gbc.gridx = 2; gbc.weightx = 0;
+        top.add(downloadBtn, gbc);
+
         root.add(top, BorderLayout.NORTH);
+        if (updates != null) refreshServerInfo(updates);
 
         outputArea = new JTextArea(12, 55);
         outputArea.setEditable(false);
@@ -169,6 +188,55 @@ public class DfuFirmwareUpdateDialog extends JDialog {
                 appendLine("DFU reboot request error: " + ex.getMessage());
             } finally {
                 SwingUtilities.invokeLater(() -> enterDfuBtn.setEnabled(true));
+            }
+        });
+    }
+
+    /** Shows the newest published firmware next to the Download Latest button. */
+    private void refreshServerInfo(UpdateClient updates) {
+        Thread.ofVirtual().name("firmware-latest").start(() -> {
+            String text;
+            boolean available = false;
+            try {
+                UpdateManifest.Product p = updates.fetch().product(FirmwareCheck.productId(DUINO_S_MODEL_ID));
+                available = p != null && p.files().get("bin") != null;
+                text = available ? "Latest firmware: " + p.version() : "No firmware published yet.";
+            } catch (Exception ex) {
+                text = "Cannot reach the update server: " + ex.getMessage();
+            }
+            String shown = text;
+            boolean enable = available;
+            SwingUtilities.invokeLater(() -> {
+                serverLbl.setText(shown);
+                downloadBtn.setEnabled(enable);
+            });
+        });
+    }
+
+    private void actionDownloadLatest() {
+        UpdateClient updates = FirmwareCheck.client();
+        if (updates == null) return;
+        downloadBtn.setEnabled(false);
+        appendLine("Downloading the latest firmware from the update server...");
+        Thread.ofVirtual().name("firmware-download").start(() -> {
+            try {
+                UpdateManifest.Product p = updates.fetch().product(FirmwareCheck.productId(DUINO_S_MODEL_ID));
+                if (p == null || p.files().get("bin") == null) throw new java.io.IOException("no firmware is published");
+                UpdateManifest.Artifact a = p.files().get("bin");
+                Path file = updates.download(a, null);
+                SwingUtilities.invokeLater(() -> {
+                    verifiedFile = file;
+                    verifiedArtifact = a;
+                    fwFileField.setText(file.toString());
+                    serverLbl.setText("Latest firmware: " + p.version() + " (downloaded)");
+                    appendLine("Firmware " + p.version() + " downloaded; its signature and sha256 are OK: " + file);
+                    if (!p.notes().isBlank()) appendLine("Release notes: " + p.notes());
+                    appendLine("Now use Step 1 and Step 2 to flash it.");
+                });
+            } catch (Exception ex) {
+                appendLine("Firmware download failed: " + ex.getMessage());
+            } finally {
+                SwingUtilities.invokeLater(() -> downloadBtn.setEnabled(true));
             }
         });
     }
@@ -277,12 +345,6 @@ public class DfuFirmwareUpdateDialog extends JDialog {
                 logSink.accept("[DFU] " + line);
             }
         });
-    }
-
-    private static String findDefaultFirmwarePath() {
-        String home = System.getProperty("user.home", "");
-        Path p = Path.of(home, "CLionProjects", "F407PLC", "build", "Debug", "F407PLC.bin");
-        return Files.isRegularFile(p) ? p.toString() : "";
     }
 
     private static String detectDfuTool() {

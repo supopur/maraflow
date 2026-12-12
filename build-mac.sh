@@ -5,7 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
 APP_NAME="MaraFlow"
-APP_VERSION="1.0.0"
+APP_VERSION="${APP_VERSION:-$(tr -d '[:space:]' < "$SCRIPT_DIR/VERSION")}"
 BUNDLE_ID="cz.maramat.maraflow"
 MAIN_CLASS="cz.maramat.Main"
 JAR_NAME="Maraflow-1.0-SNAPSHOT.jar"
@@ -59,7 +59,26 @@ if command -v codesign >/dev/null 2>&1; then
     codesign --force --deep --sign - "$DIST_DIR/$APP_NAME.app"
 fi
 
-if [[ "${1:-}" == "--install" ]]; then
+INSTALL=0
+DMG=0
+for arg in "$@"; do
+    case "$arg" in
+        --install) INSTALL=1 ;;
+        --dmg) DMG=1 ;;
+        *) echo "Usage: $0 [--install] [--dmg]" >&2; exit 2 ;;
+    esac
+done
+
+if [[ "$DMG" == 1 ]]; then
+    # release download for the update channel (macos-<arch>); opens as a drag-to-Applications window
+    echo "==> Building $APP_NAME-$APP_VERSION.dmg..."
+    rm -f "$DIST_DIR/$APP_NAME-$APP_VERSION.dmg"
+    jpackage --type dmg --app-image "$DIST_DIR/$APP_NAME.app" --name "$APP_NAME" --app-version "$APP_VERSION" \
+      --vendor "Maramat" --mac-package-identifier "$BUNDLE_ID" --dest "$DIST_DIR"
+    echo "DMG: $DIST_DIR/$APP_NAME-$APP_VERSION.dmg"
+fi
+
+if [[ "$INSTALL" == 1 ]]; then
     echo "==> Installing $APP_NAME.app to /Applications..."
     rm -rf "/Applications/$APP_NAME.app"
     cp -R "$DIST_DIR/$APP_NAME.app" "/Applications/$APP_NAME.app"

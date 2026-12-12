@@ -93,6 +93,12 @@ public final class UpdateClient {
         return v == null || v.isBlank() ? null : v.trim();
     }
 
+    /** The installed version for titles and About boxes; {@code fallback} in a dev build. */
+    public static String displayVersion(String fallback) {
+        String v = installedAppVersion();
+        return v != null ? v : fallback;
+    }
+
     /** windows-x64, macos-aarch64, macos-x64 or linux-x64: the file key for this machine's installer. */
     public static String platformKey() {
         String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
