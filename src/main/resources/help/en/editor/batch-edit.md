@@ -9,7 +9,7 @@ see: [editor/fbd-canvas, concepts/execution-order, editor/scope, editor/shortcut
 
 ## Canvas Menu
 
-Right-click the canvas or a selected block. With more than one block selected, the menu acts on the whole selection.
+The context menu opens with a right-click on the canvas or a selected block. With more than one block selected, the menu acts on the whole selection.
 
 **Edit Selected** contains:
 
@@ -31,13 +31,13 @@ Name, Thread, Order, Color, Description, and one column for every parameter of t
 
 ### Pins
 
-Every pin of the listed blocks with its connection. Constants are editable on open inputs, Negated on BOOL pins, and Scope adds or removes the pin from the Scope. Filter by direction and by connected or open pins.
+Every pin of the listed blocks with its connection. Constants are editable on open inputs, Negated on BOOL pins, and Scope adds or removes the pin from the Scope. Rows can be filtered by direction and by connected or open pins.
 
 ## Editing Several Rows
 
-- Select rows and edit one cell: the value is written to the same column of every selected row.
+- With several rows selected, editing one cell writes the value to the same column of every selected row.
 - Editing the name of several rows renames them in table order. `#` in the name is replaced by 1, 2, 3; without `#` the number is appended. `Motor#_Run` gives `Motor1_Run`, `Motor2_Run`.
-- Right-click rows for Thread, Color, **Renumber Order...** and **Rename with Pattern...**.
+- The right-click menu on rows offers Thread, Color, **Renumber Order...** and **Rename with Pattern...**.
 - `Ctrl+C` copies the selected cells as tab-separated text. `Ctrl+V` pastes it at the selected cell. One copied value fills the whole selection, one copied row fills every selected row. **Copy Table** copies the visible table with headers.
 - `Delete` reverts the selected cells.
 - **Select on Canvas** selects the blocks of the selected rows.

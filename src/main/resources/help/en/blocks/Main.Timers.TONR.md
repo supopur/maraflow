@@ -11,14 +11,18 @@ see: [blocks/Main.Timers.Timer]
 
 ## Example
 
-Accumulate total motor run-time to `10000 ms` across multiple start/stop cycles, then reset with a maintenance button:
+A batch mixer must mix for a total of 20 s. If the mixer stops in between (for example because the guard door was opened), the mixing time is kept and continues when the mixer runs again. The start button of the next batch resets the timer.
 
 ```fbd
-block runCmd Bool.And at 3,1 name=RunCmd { X1=1 X2=1 }
-block tonr Main.Timers.TONR at 16,1 name=MaintTimer { PT=10000 R=0 }
-wire runCmd.Y -> tonr.In
-live runCmd.Y=1 tonr.Q=0
-caption "ET pauses when In=0 and resumes when In=1. Set R=1 to clear ET and Q."
+block run  IO.IREF          at 2,4  channel=DI2 name=MixerRuns
+block next IO.IREF          at 2,6  channel=DI3 name=NewBatch
+block tonr Main.Timers.TONR at 14,1 name=MixTime { PT=20000 }
+block done IO.OREF          at 27,3 channel=DO4 name=MixDone
+wire run.Y   -> tonr.In
+wire next.Y  -> tonr.R
+wire tonr.Q  -> done.X
+live run.Y=0 next.Y=0 tonr.Q=0 tonr.ET=12000
+caption "The mixer stopped after 12 s: ET holds 12000. When DI2 is on again, ET continues from 12 s and DO4 reports the batch mixed at 20 s. DI3 clears ET for the next batch."
 ```
 
 {{auto:pins}}

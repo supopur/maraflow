@@ -5,7 +5,7 @@ level: reference
 see: [blocks/Bool.SR, getting-started/first-latch]
 ---
 
-`Bool.RS` is a **reset-dominant** bistable flip-flop. Use it for safety-critical start/stop latches where a simultaneous Stop (`R=1`) and Start (`S=1`) must keep the output `Q` off.
+`Bool.RS` is a **reset-dominant** bistable flip-flop. It suits safety-critical start/stop latches where a simultaneous Stop (`R=1`) and Start (`S=1`) must keep the output `Q` off.
 
 {{auto:image}}
 
@@ -20,12 +20,18 @@ see: [blocks/Bool.SR, getting-started/first-latch]
 
 ## Example
 
+Motor start/stop with two push buttons:
+
 ```fbd
-block start Bool.And at 3,1 name=StartCond { X1=1 X2=1 }
-block latch Bool.RS  at 15,1 name=MotorRS
+block start IO.IREF at 2,4  channel=DI2 name=Start
+block stop  IO.IREF at 2,5  channel=DI3 name=Stop
+block latch Bool.RS at 13,1 name=MotorRS
+block motor IO.OREF at 30,3 channel=DO4 name=Contactor
 wire start.Y -> latch.S
-live start.Y=1 latch.Q=1
-caption "StartCond sets MotorRS. When R=1 is asserted, Q drops to 0 regardless of S."
+wire stop.Y  -> latch.R
+wire latch.Q -> motor.X
+live start.Y=1 stop.Y=1 latch.Q=0 latch.nQ=1
+caption "A press of Start (DI2) sets the latch and the motor contactor on DO4 stays on. Here both buttons are pressed at once: Stop (DI3) wins and Q=0."
 ```
 
 {{auto:pins}}

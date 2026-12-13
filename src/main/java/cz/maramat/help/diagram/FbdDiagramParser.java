@@ -144,6 +144,7 @@ public final class FbdDiagramParser {
                         case "inputs" -> variableInputCount = Integer.parseInt(v);
                         case "type" -> primaryDataType = v.toUpperCase(java.util.Locale.ROOT);
                         case "channel" -> customProperties.put("Channel", v);
+                        case "mode" -> customProperties.put("TimerMode", v);
                         case "neg" -> {
                             for (String pn : v.split(",")) {
                                 String t = pn.trim();

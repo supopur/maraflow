@@ -25,20 +25,31 @@ import java.lang.ref.SoftReference;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Builds a throwaway {@link Page} from an {@link FbdDiagramSpec} and renders it
- * using {@link FbdRenderer} with {@link SoftReference} image caching.
+ * using {@link FbdRenderer}, keeping the last rendered images in a small LRU of {@link SoftReference}s.
  */
 public final class FbdDiagramRenderer {
 
     public static final int DEFAULT_GRID_PX = 16;
 
-    private static final Map<String, SoftReference<BufferedImage>> IMAGE_CACHE = new ConcurrentHashMap<>();
+    /** Rendered diagrams kept for quick back/forward; a page holds only a few, so a small LRU is enough. */
+    public static final int MAX_CACHED_IMAGES = 32;
+
+    private static final Map<String, SoftReference<BufferedImage>> IMAGE_CACHE = Collections.synchronizedMap(
+            new LinkedHashMap<>(MAX_CACHED_IMAGES + 1, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<String, SoftReference<BufferedImage>> eldest) {
+                    return size() > MAX_CACHED_IMAGES;
+                }
+            });
     private static final Map<String, String> SOURCE_BY_HASH = new ConcurrentHashMap<>();
 
     private FbdDiagramRenderer() {}
@@ -70,6 +81,34 @@ public final class FbdDiagramRenderer {
     }
 
     public static BufferedImage renderSpec(FbdDiagramSpec spec, int gridPx) {
+        Page page = buildPage(spec);
+        boolean showLive = !spec.liveValues().isEmpty();
+
+        Rectangle bounds;
+        if (spec.widthGrid() != null && spec.heightGrid() != null) {
+            bounds = new Rectangle(0, 0, Math.max(60, spec.widthGrid() * gridPx), Math.max(40, spec.heightGrid() * gridPx));
+        } else {
+            bounds = FbdRenderer.computeExportBoundsWithLabels(page, gridPx, showLive);
+        }
+
+        BufferedImage img = new BufferedImage(bounds.width, bounds.height, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D g2 = img.createGraphics();
+        g2.setColor(Color.WHITE);
+        g2.fillRect(0, 0, bounds.width, bounds.height);
+        g2.translate(-bounds.x, -bounds.y);
+        FbdRenderer.paintPage(g2, page, gridPx, FbdRenderer.RenderOptions.forDiagram(showLive, true));
+        g2.translate(bounds.x, bounds.y);
+
+        // Crisp 1px utilitarian border around diagram
+        g2.setColor(new Color(0x88, 0x88, 0x88));
+        g2.drawRect(0, 0, bounds.width - 1, bounds.height - 1);
+        g2.dispose();
+
+        return img;
+    }
+
+    /** Builds the throwaway page a diagram is drawn from: blocks, routed wires, live values, graphics. */
+    public static Page buildPage(FbdDiagramSpec spec) {
         Page page = new Page("HelpDiagram");
         Map<String, BlockInstance> byAlias = new HashMap<>();
 
@@ -120,6 +159,10 @@ public final class FbdDiagramRenderer {
             }
             if (node.customProperties() != null && !node.customProperties().isEmpty()) {
                 inst.getCustomProperties().putAll(node.customProperties());
+                String ch = node.customProperties().get("Channel");
+                if (ch != null && (inst.isInputRef() || inst.isOutputRef())) {
+                    inst.setIoRefChannel(ch); // AI/AO channels carry INT, as in the editor
+                }
             }
 
             for (Map.Entry<String, String> e : node.pinConstants().entrySet()) {
@@ -154,11 +197,28 @@ public final class FbdDiagramRenderer {
             }
         }
 
-        boolean showLive = !spec.liveValues().isEmpty();
+        java.util.Set<PinInstance> givenLive = new java.util.HashSet<>();
         for (LiveValue lv : spec.liveValues()) {
             BlockInstance inst = requireAlias(byAlias, lv.pin().alias());
             PinInstance pin = findOutputOrInputPin(inst, lv.pin().pinName(), lv.pin().alias());
             pin.setRuntimeValue(lv.value());
+            givenLive.add(pin);
+        }
+        // A wire carries its source value: the input at its end shows the same value
+        // (wire thickness, lit segments, indicators) unless the diagram sets it itself.
+        if (!givenLive.isEmpty()) {
+            Map<String, BlockInstance> byId = new HashMap<>();
+            for (BlockInstance b : page.getBlocks()) byId.put(b.getId(), b);
+            for (Wire w : page.getWires()) {
+                BlockInstance s = byId.get(w.getSourceBlockId());
+                BlockInstance t = byId.get(w.getTargetBlockId());
+                if (s == null || t == null) continue;
+                PinInstance sp = s.getOutputs().get(w.getSourcePinIndex());
+                PinInstance tp = t.getInputs().get(w.getTargetPinIndex());
+                if (givenLive.contains(sp) && !givenLive.contains(tp)) {
+                    tp.setRuntimeValue(sp.getRuntimeValue());
+                }
+            }
         }
 
         for (GraphicNode gn : spec.graphics()) {
@@ -193,27 +253,7 @@ public final class FbdDiagramRenderer {
             page.getGraphics().add(elem);
         }
 
-        Rectangle bounds;
-        if (spec.widthGrid() != null && spec.heightGrid() != null) {
-            bounds = new Rectangle(0, 0, Math.max(60, spec.widthGrid() * gridPx), Math.max(40, spec.heightGrid() * gridPx));
-        } else {
-            bounds = FbdRenderer.computeExportBounds(page, gridPx);
-        }
-
-        BufferedImage img = new BufferedImage(bounds.width, bounds.height, BufferedImage.TYPE_INT_ARGB);
-        Graphics2D g2 = img.createGraphics();
-        g2.setColor(Color.WHITE);
-        g2.fillRect(0, 0, bounds.width, bounds.height);
-        g2.translate(-bounds.x, -bounds.y);
-        FbdRenderer.paintPage(g2, page, gridPx, FbdRenderer.RenderOptions.forDiagram(showLive, true));
-        g2.translate(bounds.x, bounds.y);
-
-        // Crisp 1px utilitarian border around diagram
-        g2.setColor(new Color(0x88, 0x88, 0x88));
-        g2.drawRect(0, 0, bounds.width - 1, bounds.height - 1);
-        g2.dispose();
-
-        return img;
+        return page;
     }
 
     public static void clearCache() {

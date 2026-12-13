@@ -21,11 +21,11 @@ Dvojklik na řádek nebo `Enter` na něj skočí.
 
 **Project > Cross Reference** vypíše každý tag, registr, paměťový bit, pin desky a blok s místy, která ho čtou, zapisují nebo deklarují. Zapisuje cívka v ladderu, přiřazení v ST, výstupní blok a blok WriteReg; čtou kontakty, výrazy v ST, vstupní bloky a vodiče. Kanály osciloskopu jsou uvedeny jako Monitor, zápisy přes Modbus jako External.
 
-Pin desky sdružuje všechny své názvy, takže `DO4` a `PWM4` najdete společně pod `DIO4`.
+Pin desky sdružuje všechny své názvy, takže `DO4` a `PWM4` jsou společně pod `DIO4`.
 
 **Rename** přejmenuje tag nebo registr ve všech operandech i v kódu ST; komentáře a řetězce nechá být.
 
-Pravým tlačítkem na blok a volbou **Find Usages** otevřete seznam rovnou na tomto bloku.
+Volba **Find Usages** v nabídce pravého tlačítka na bloku otevře seznam rovnou na tomto bloku.
 
 ## Tagy
 

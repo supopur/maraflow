@@ -92,6 +92,11 @@ class HelpQualityGateTest {
 
                     // Render markdown and check for diagram errors
                     HelpContentManager.ParsedFrontMatter fm = mgr.parseFrontMatter(content);
+
+                    // Check every See Also id resolves to a page
+                    for (String see : fm.seeAlso()) {
+                        assertNotNull(mgr.loadPage(see, "en"), "Broken see-also id '" + see + "' in " + file);
+                    }
                     HelpPage tmp = new HelpPage("test", fm.title() != null ? fm.title() : "Test",
                             fm.tags(), "reference", fm.seeAlso(), fm.body(), "en", false);
                     RenderedHelpHtml html = renderer.render(tmp, "en", FbdDiagramRenderer.DEFAULT_GRID_PX);

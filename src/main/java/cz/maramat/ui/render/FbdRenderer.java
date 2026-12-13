@@ -110,6 +110,42 @@ public final class FbdRenderer {
         return new Rectangle(minX, minY, Math.max(60, maxX - minX), Math.max(60, maxY - minY));
     }
 
+    /**
+     * Like {@link #computeExportBounds(Page, int)}, but also fits the constant boxes left of
+     * unconnected inputs and, with {@code liveValues}, the value boxes right of outputs, so a
+     * cropped image never cuts them off.
+     */
+    public static Rectangle computeExportBoundsWithLabels(Page page, int g, boolean liveValues) {
+        Rectangle r = computeExportBounds(page, g);
+        if (page == null || page.getBlocks().isEmpty()) return r;
+        BufferedImage tmp = new BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D tg = tmp.createGraphics();
+        FontMetrics fm = tg.getFontMetrics(cz.maramat.ui.AppFonts.block(Font.PLAIN, Math.max(7, g - 2)));
+        int minX = r.x;
+        int maxX = r.x + r.width;
+        for (BlockInstance b : page.getBlocks()) {
+            if (b.isIoRef()) continue;
+            int bx = b.getGridX() * g;
+            int right = bx + b.getGridWidth() * g;
+            for (int i = 0; i < b.getInputs().size(); i++) {
+                if (page.isInputPinConnected(b.getId(), i)) continue;
+                PinInstance pin = b.getInputs().get(i);
+                String text = (pin.getVisualLabel() != null && !pin.getVisualLabel().isBlank())
+                        ? "[" + pin.getVisualLabel() + "]"
+                        : "(=" + pin.getConstantValue() + ")";
+                minX = Math.min(minX, bx - Math.max(2 * g, fm.stringWidth(text) + 4) - g / 2);
+            }
+            if (liveValues) {
+                for (PinInstance pin : b.getOutputs()) {
+                    String text = "(" + pin.getFormattedRuntimeValue(true) + ")";
+                    maxX = Math.max(maxX, right + Math.max(2 * g, fm.stringWidth(text) + 4) + g / 2);
+                }
+            }
+        }
+        tg.dispose();
+        return new Rectangle(minX, r.y, maxX - minX, r.height);
+    }
+
     public static void paintPage(Graphics2D g2, Page page, int g, RenderOptions opts) {
         if (page == null) return;
         syncVisualValuePinDataTypes(page);
@@ -150,7 +186,7 @@ public final class FbdRenderer {
 
     public static Rectangle getGraphicPixelBounds(GraphicElement elem, int g) {
         if (elem.getKind() == GraphicElement.Kind.TEXT) {
-            Font f = cz.maramat.ui.AppFonts.ui(Font.PLAIN, Math.max(8, (elem.getFontSize() * g) / 10));
+            Font f = cz.maramat.ui.AppFonts.block(Font.PLAIN, Math.max(8, (elem.getFontSize() * g) / 10));
             FontMetrics fm = METRICS_G2.getFontMetrics(f);
             String txt = elem.getText() == null ? "" : elem.getText();
             int tw = Math.max(g, fm.stringWidth(txt) + 6);
@@ -190,7 +226,7 @@ public final class FbdRenderer {
                 g2.drawLine(rx + 1, ry + 1, rx + 1, ry + rh - 2);
 
                 g2.setColor(Color.BLACK);
-                g2.setFont(new Font("Segoe UI", Font.BOLD, Math.max(9, g)));
+                g2.setFont(cz.maramat.ui.AppFonts.block(Font.BOLD, Math.max(9, g)));
                 FontMetrics fm = g2.getFontMetrics();
                 String label = elem.getText();
                 int tx = rx + (rw - fm.stringWidth(label)) / 2;
@@ -198,7 +234,7 @@ public final class FbdRenderer {
                 g2.drawString(label, tx, ty);
 
                 if (!elem.getBoundTargetPin().isBlank()) {
-                    g2.setFont(new Font("SansSerif", Font.PLAIN, Math.max(7, g - 2)));
+                    g2.setFont(cz.maramat.ui.AppFonts.block(Font.PLAIN, Math.max(7, g - 2)));
                     g2.setColor(new Color(0x44, 0x44, 0x44));
                     g2.drawString("-> " + elem.getBoundTargetPin(), rx, ry - 2);
                 }
@@ -277,7 +313,7 @@ public final class FbdRenderer {
                     }
                     case TEXT -> {
                         g2.setColor(elem.getStrokeColor());
-                        Font f = new Font("Segoe UI", Font.PLAIN, Math.max(8, (elem.getFontSize() * g) / 10));
+                        Font f = cz.maramat.ui.AppFonts.block(Font.PLAIN, Math.max(8, (elem.getFontSize() * g) / 10));
                         g2.setFont(f);
                         FontMetrics fm = g2.getFontMetrics();
                         g2.drawString(elem.getText(), rx + 2, ry + fm.getAscent());
@@ -741,7 +777,7 @@ public final class FbdRenderer {
             int g
     ) {
         DataType srcType = srcPin.getDataType();
-        Font flagFont = new Font("Segoe UI", Font.PLAIN, Math.max(7, g - 2));
+        Font flagFont = cz.maramat.ui.AppFonts.block(Font.PLAIN, Math.max(7, g - 2));
         g2.setFont(flagFont);
         FontMetrics fm = g2.getFontMetrics();
         int textW = fm.stringWidth(label);
@@ -793,7 +829,7 @@ public final class FbdRenderer {
             int g
     ) {
         DataType dstType = dstPin.getDataType();
-        Font flagFont = new Font("Segoe UI", Font.PLAIN, Math.max(7, g - 2));
+        Font flagFont = cz.maramat.ui.AppFonts.block(Font.PLAIN, Math.max(7, g - 2));
         g2.setFont(flagFont);
         FontMetrics fm = g2.getFontMetrics();
         int textW = fm.stringWidth(label);
@@ -847,9 +883,9 @@ public final class FbdRenderer {
     }
 
     public static void paintBlocks(Graphics2D g2, Page page, int g, RenderOptions opts) {
-        Font headerFont = new Font("Segoe UI", Font.BOLD, Math.max(8, g - 1));
-        Font pinFont = new Font("Segoe UI", Font.PLAIN, Math.max(7, g - 2));
-        Font metaFont = new Font("Segoe UI", Font.BOLD, Math.max(7, g - 2));
+        Font headerFont = cz.maramat.ui.AppFonts.block(Font.BOLD, Math.max(8, g - 1));
+        Font pinFont = cz.maramat.ui.AppFonts.block(Font.PLAIN, Math.max(7, g - 2));
+        Font metaFont = cz.maramat.ui.AppFonts.block(Font.BOLD, Math.max(7, g - 2));
 
         boolean showLiveOutputs = opts.showLiveValues();
         boolean showExecutionInfo = opts.showExecutionInfo();
@@ -966,6 +1002,11 @@ public final class FbdRenderer {
                     badge = b.getCustomProperties().get("RegisterName");
                 } else if (b.getDefinitionId().startsWith("IO.") && !b.getDefinitionId().startsWith("IO.8x")) {
                     badge = b.getCustomProperties().get("Channel");
+                } else if ("Main.Timers.Timer".equals(b.getDefinitionId())) {
+                    // "TON (On-Delay)" -> "TON": the mode decides what the block does, so show it
+                    String mode = b.getCustomProperties().getOrDefault("TimerMode", "TON").trim();
+                    int sp = mode.indexOf(' ');
+                    badge = (sp > 0 ? mode.substring(0, sp) : mode).toUpperCase(java.util.Locale.ROOT);
                 }
                 if (badge != null && !badge.isBlank()) {
                     g2.setFont(metaFont);
@@ -989,15 +1030,13 @@ public final class FbdRenderer {
             }
 
             g2.setFont(headerFont);
-            FontMetrics hFm = g2.getFontMetrics();
             g2.setColor(Color.WHITE);
 
             String line1 = b.getTypeName();
             String line2 = b.getName();
-            int l1x = bx + (bw - hFm.stringWidth(line1)) / 2;
-            int l2x = bx + (bw - hFm.stringWidth(line2)) / 2;
-            g2.drawString(line1, l1x, by + g - 1);
-            g2.drawString(line2, l2x, by + 2 * g - 2);
+            drawHeaderLine(g2, headerFont, line1, bx, bw, by + g - 1);
+            drawHeaderLine(g2, headerFont, line2, bx, bw, by + 2 * g - 2);
+            g2.setFont(headerFont);
 
             g2.setColor(Color.BLACK);
             g2.drawRect(bx, by, bw, bh);
@@ -1017,6 +1056,31 @@ public final class FbdRenderer {
                 g2.setStroke(oldStroke);
             }
         }
+    }
+
+    /**
+     * Draws one centred header line. A name wider than the block (a long name on a narrow
+     * Vars block) is drawn in a smaller font, and cut with ".." only if it still does not fit,
+     * so the start of the name stays readable instead of being clipped at both ends.
+     */
+    private static void drawHeaderLine(Graphics2D g2, Font headerFont, String text, int bx, int bw, int baseline) {
+        int avail = bw - 4;
+        Font f = headerFont;
+        FontMetrics fm = g2.getFontMetrics(f);
+        float minSize = Math.max(6f, headerFont.getSize2D() * 0.7f);
+        while (fm.stringWidth(text) > avail && f.getSize2D() > minSize) {
+            f = f.deriveFont(f.getSize2D() - 0.5f);
+            fm = g2.getFontMetrics(f);
+        }
+        String shown = text;
+        if (fm.stringWidth(shown) > avail) {
+            while (shown.length() > 1 && fm.stringWidth(shown + "..") > avail) {
+                shown = shown.substring(0, shown.length() - 1);
+            }
+            shown = shown + "..";
+        }
+        g2.setFont(f);
+        g2.drawString(shown, bx + (bw - fm.stringWidth(shown)) / 2, baseline);
     }
 
     private static void paintIoRefBlock(Graphics2D g2, BlockInstance b, int g, Font pinFont, boolean showLiveOutputs, RenderOptions opts) {

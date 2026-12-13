@@ -866,6 +866,34 @@ public class FbdCanvas extends JPanel {
                             );
                             return;
                         }
+                    } else if (hitBlock.isInputRef() && !hitBlock.getOutputs().isEmpty()
+                            && (simEngine.getState() == SimulationEngine.State.RUNNING
+                                || simEngine.getState() == SimulationEngine.State.PAUSED)) {
+                        // Simulation only (never in watch mode, where the PLC owns its inputs):
+                        // a click on an input reference stands in for the physical signal.
+                        PinInstance outPin = hitBlock.getOutputs().getFirst();
+                        String ref = hitBlock.getName() + "." + outPin.getShortName();
+                        double shown = outPin.getRuntimeValue();
+                        if (outPin.getDataType() == DataType.BOOL) {
+                            double physical = outPin.isNegated() ? (shown == 0.0 ? 1.0 : 0.0) : shown;
+                            simEngine.setOperandValue(project, ref, physical == 0.0 ? 1.0 : 0.0);
+                        } else {
+                            java.awt.Window owner = AppFonts.resolveWindowOwner(FbdCanvas.this);
+                            Object typed = JOptionPane.showInputDialog(owner,
+                                    "Simulated value of " + hitBlock.getIoRefLabel() + ":",
+                                    hitBlock.getIoRefLabel(), JOptionPane.PLAIN_MESSAGE, null, null,
+                                    outPin.getDataType().formatRuntimeValue(shown, false));
+                            if (typed != null) {
+                                try {
+                                    simEngine.setOperandValue(project, ref,
+                                            Double.parseDouble(typed.toString().trim().replace(',', '.')));
+                                } catch (NumberFormatException ignored) {
+                                    // not a number: keep the old value
+                                }
+                            }
+                        }
+                        repaint();
+                        return;
                     } else if (VisualElementDialogs.isSimClickableBlock(hitBlock) && simEngine.isShowingLiveOutputs()) {
                         Frame owner = AppFonts.resolveFrameOwner(FbdCanvas.this);
                         VisualElementDialogs.showSimulatedBlockPopup(owner, hitBlock, FbdCanvas.this::repaint);
@@ -1541,7 +1569,7 @@ public class FbdCanvas extends JPanel {
 
         Page before = page.copy();
         JTextField tf = new JTextField(pin.getConstantValue());
-        tf.setFont(new Font("SansSerif", Font.PLAIN, Math.max(9, g - 1)));
+        tf.setFont(cz.maramat.ui.AppFonts.block(Font.PLAIN, Math.max(9, g - 1)));
         tf.setBorder(BorderFactory.createLineBorder(new Color(0x00, 0x55, 0xCC), 1));
         tf.setBounds(boxX, boxY, boxW, g + 2);
         tf.selectAll();

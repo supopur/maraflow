@@ -117,9 +117,9 @@ public final class HelpContentManager {
         Map<String, List<String>> data = visitor.getData();
 
         String title = firstOrNull(data.get("title"));
-        List<String> tags = data.getOrDefault("tags", List.of());
+        List<String> tags = flowList(data.get("tags"));
         String level = firstOrNull(data.get("level"));
-        List<String> see = data.getOrDefault("see", List.of());
+        List<String> see = flowList(data.get("see"));
         String imageVal = firstOrNull(data.get("image"));
         boolean showImage = imageVal == null || !"false".equalsIgnoreCase(imageVal.trim());
 
@@ -140,6 +140,34 @@ public final class HelpContentManager {
             return "";
         }
         return raw;
+    }
+
+    /**
+     * The front-matter parser only understands block-style YAML lists, so a flow list such as
+     * {@code see: [a, b]} arrives as the single string {@code "[a, b]"}. Split it into its items.
+     */
+    static List<String> flowList(List<String> raw) {
+        if (raw == null || raw.isEmpty()) return List.of();
+        List<String> out = new java.util.ArrayList<>();
+        for (String item : raw) {
+            String s = item == null ? "" : item.trim();
+            if (s.startsWith("[") && s.endsWith("]")) {
+                for (String part : s.substring(1, s.length() - 1).split(",")) {
+                    String p = unquote(part.trim());
+                    if (!p.isEmpty()) out.add(p);
+                }
+            } else if (!s.isEmpty()) {
+                out.add(unquote(s));
+            }
+        }
+        return List.copyOf(out);
+    }
+
+    private static String unquote(String s) {
+        if (s.length() >= 2 && ((s.startsWith("\"") && s.endsWith("\"")) || (s.startsWith("'") && s.endsWith("'")))) {
+            return s.substring(1, s.length() - 1);
+        }
+        return s;
     }
 
     private static String firstOrNull(List<String> list) {

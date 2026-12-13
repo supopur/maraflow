@@ -23,7 +23,7 @@ public class BlockInstance {
     private static FontMetrics createBasePinMetrics() {
         BufferedImage img = new BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB);
         Graphics2D g2 = img.createGraphics();
-        FontMetrics fm = g2.getFontMetrics(new Font("Segoe UI", Font.PLAIN, BASE_GRID_PX - 2));
+        FontMetrics fm = g2.getFontMetrics(cz.maramat.ui.AppFonts.block(Font.PLAIN, BASE_GRID_PX - 2));
         g2.dispose();
         return fm;
     }

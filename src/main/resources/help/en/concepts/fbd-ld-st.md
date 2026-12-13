@@ -22,12 +22,12 @@ VAR
     MotorOut : BOOL := FALSE;
 END_VAR
 
-// Reset-dominant start/stop latch using DI0 (Start) and DI1 (Stop)
-IF DI1 THEN
+// Reset-dominant start/stop latch using DI2 (Start) and DI3 (Stop)
+IF DI3 THEN
     MotorOut := FALSE;
-ELSIF DI0 THEN
+ELSIF DI2 THEN
     MotorOut := TRUE;
 END_IF;
 
-DO0 := MotorOut;
+DO4 := MotorOut;
 ```

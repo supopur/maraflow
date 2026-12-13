@@ -100,7 +100,7 @@ public final class HelpWindow extends JFrame {
     private HelpWindow() {
         super("Maraflow Help");
         setDefaultCloseOperation(WindowConstants.HIDE_ON_CLOSE);
-        setSize(1020, 700);
+        setSize(1180, 780);
         setMinimumSize(new Dimension(740, 480));
         setLocationRelativeTo(null);
 

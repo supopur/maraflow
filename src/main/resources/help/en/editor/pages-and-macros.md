@@ -14,4 +14,4 @@ A Maraflow project consists of one or more pages shown in the horizontal page ba
 - **Top-level page**: executes directly on the PLC scan cycle in FBD, LD, or ST.
 - **Macro / Function page**: defines reusable logic with input/output interface pins. Once created, it appears under `Macros` in the Library tree and can be instantiated on any FBD page.
 
-Double-click a macro block instance or use its context menu to inspect the underlying macro page.
+Double-clicking a macro block instance, or its context menu, opens the underlying macro page.

@@ -13,7 +13,7 @@ Unlike full desktop IEC 61131-3 environments, Maraflow ST pages do **not** wrap 
 
 ## Example 1: Tank Level Hysteresis Controller
 
-You can reference declared variables as well as hardware channels (`DI0`, `DO0`, `AI0`, `AO0`, `PWM0`, `M0`, `REG_0`) directly:
+Declared variables as well as hardware channels (`DI2`, `DO3`, `AI0`, `AO0`, `PWM4`, `M0`, `REG_0`) are referenced directly:
 
 ```st
 VAR
@@ -28,7 +28,7 @@ ELSIF AI0 <= LowLimit THEN
     PumpActive := TRUE;
 END_IF;
 
-DO0 := PumpActive;
+DO4 := PumpActive;
 ```
 
 ## Example 2: Using a Timer (`TON`) in ST
@@ -36,19 +36,19 @@ DO0 := PumpActive;
 Function blocks such as `TON`, `TOF`, `TP`, `CTU`, `CTD`, `R_TRIG`, `F_TRIG`, `SR`, and `RS` maintain their own internal state per instance name across scan cycles. Timer preset `PT` is specified as a numeric value in **milliseconds** (no `T#` literal is needed).
 
 ```st
-// Start Pump_TON when DI0 is TRUE; output DO0 turns ON after 1500 ms
-Pump_TON(IN := DI0, PT := 1500, Q => DO0);
+// Start Pump_TON when DI5 is TRUE; output DO4 turns ON after 1500 ms
+Pump_TON(IN := DI5, PT := 1500, Q => DO4);
 
-// You can also read outputs via dot notation:
-// DO0 := Pump_TON.Q;
+// Outputs can also be read via dot notation:
+// DO4 := Pump_TON.Q;
 // REG_0 := Pump_TON.ET;
 ```
 
 ## Editor Features
 
 - **Variable Table Sync**: Editing `VAR` / `VAR_INPUT` / `VAR_OUTPUT` / `VAR_TEMP` blocks updates the Variable Declaration Table automatically, and vice versa.
-- **Autocomplete**: Suggestions open as you type and on `Alt+Space`: declared variables, project tags and registers, hardware I/O (`DI0`, `DO0`, `AI0`, `AO0`, `PWM0`, `M0`, `REG_0`), built-in functions, standard function blocks and snippets. They stay closed in comments, strings and numbers. `Tab` or `Enter` inserts; `Enter` after a word typed in full starts a new line.
+- **Autocomplete**: Suggestions open while typing and on `Alt+Space`: declared variables, project tags and registers, hardware I/O (`DI2`, `DO3`, `AI0`, `AO0`, `PWM4`, `M0`, `REG_0`), built-in functions, standard function blocks and snippets. They stay closed in comments, strings and numbers. `Tab` or `Enter` inserts; `Enter` after a word typed in full starts a new line.
 - **Project tags**: Tags from **Project > Tags**, register names of ReadReg and WriteReg blocks and ladder coil names are shared with ST. Reading or assigning them in ST uses the same value the other pages see.
-- **Go to Definition**: `Cmd+click` / `Ctrl+click` a variable to select its declaration; on a tag or register it opens the cross reference.
+- **Go to Definition**: `Cmd+click` / `Ctrl+click` on a variable selects its declaration; on a tag or register it opens the cross reference.
 - **Indentation**: `Enter` keeps the indentation and adds a level after `THEN`, `DO`, `ELSE`, `OF`, `REPEAT`, `VAR` and `CASE` labels.
-- **F1 Help**: Press `F1` with the cursor on any ST keyword (`VAR`, `IF`, `CASE`, `FOR`, `WHILE`, `REPEAT`, `RETURN`, `EXIT`) to jump to its reference entry in [ST Keywords Reference](help:st/keywords).
+- **F1 Help**: `F1` with the cursor on any ST keyword (`VAR`, `IF`, `CASE`, `FOR`, `WHILE`, `REPEAT`, `RETURN`, `EXIT`) jumps to its reference entry in [ST Keywords Reference](help:st/keywords).

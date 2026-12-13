@@ -7,9 +7,9 @@ see: [editor/fbd-canvas, editor/batch-edit, editor/shortcuts]
 
 # Problems
 
-MaraFlow checks the project while you edit. The toolbar shows the error and warning counts on the right; click them, or choose **Window > Problems**, to open the list.
+MaraFlow checks the project during editing. The toolbar shows the error and warning counts on the right; clicking them, or **Window > Problems**, opens the list.
 
-Double-click a row or press `Enter` to jump to the block, ladder element or ST line. A row that names several blocks lists each of them in its right-click menu. Blocks with a problem carry a badge on their top right corner; hover it to read the message.
+Double-clicking a row or pressing `Enter` jumps to the block, ladder element or ST line. A row that names several blocks lists each of them in its right-click menu. Blocks with a problem carry a badge on their top right corner; hovering over it shows the message.
 
 Compiling with `F7` adds the same findings to the compile log.
 

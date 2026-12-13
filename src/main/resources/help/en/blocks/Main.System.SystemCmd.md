@@ -5,7 +5,7 @@ level: reference
 see: [blocks/Main.System.ScanInfo, blocks/Main.System.SetInfo]
 ---
 
-`Main.System.SystemCmd` executes a system lifecycle command on a **rising edge (`0 -> 1`)** of `Trg`. Select the command in Block Properties (`Cmd` displays the selected command on the block):
+`Main.System.SystemCmd` executes a system lifecycle command on a **rising edge (`0 -> 1`)** of `Trg`. The command is selected in Block Properties (`Cmd` displays the selected command on the block):
 
 - `FAULT`: Transitions the VM to `FAULT` (with optional `Arg` fault code) and applies safe outputs.
 - `STOP` / `PAUSE`: Stops or pauses the VM cleanly.

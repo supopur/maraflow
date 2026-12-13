@@ -11,7 +11,9 @@ import org.commonmark.ext.gfm.tables.TableBody;
 import org.commonmark.ext.gfm.tables.TableRow;
 import org.commonmark.ext.gfm.tables.TablesExtension;
 import org.commonmark.ext.heading.anchor.HeadingAnchorExtension;
+import org.commonmark.node.Code;
 import org.commonmark.node.FencedCodeBlock;
+import org.commonmark.node.HtmlInline;
 import org.commonmark.node.Heading;
 import org.commonmark.node.Node;
 import org.commonmark.node.Text;
@@ -110,22 +112,37 @@ public final class HelpMarkdownRenderer {
         for (Node child = document.getFirstChild(); child != null; child = child.getNext()) {
             if (child instanceof Heading h && (h.getLevel() == 2 || h.getLevel() == 3)) {
                 String text = extractPlainText(h);
-                String id = text.toLowerCase(Locale.ROOT)
-                        .replaceAll("[^a-z0-9\\s-]", "")
-                        .trim()
-                        .replaceAll("\\s+", "-");
+                String id = anchorId(text);
                 if (!text.isEmpty()) {
                     out.add(new AnchorEntry(h.getLevel(), text, id));
+                    // Swing's JEditorPane.scrollToReference only finds <a name="...">, not id
+                    // attributes, so every listed heading carries one for the outline and
+                    // help:page#anchor links to scroll to.
+                    HtmlInline target = new HtmlInline();
+                    target.setLiteral("<a name=\"" + id + "\"></a>");
+                    h.prependChild(target);
                 }
             }
         }
         return out;
     }
 
+    /** ASCII anchor id of a heading: accents removed ("Způsoby připojení" -> "zpusoby-pripojeni"). */
+    static String anchorId(String text) {
+        String ascii = java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFD)
+                .replaceAll("\\p{M}", "");
+        return ascii.toLowerCase(Locale.ROOT)
+                .replaceAll("[^a-z0-9\\s-]", "")
+                .trim()
+                .replaceAll("\\s+", "-");
+    }
+
     private static String extractPlainText(Node node) {
         StringBuilder sb = new StringBuilder();
         for (Node c = node.getFirstChild(); c != null; c = c.getNext()) {
-            if (c instanceof Text t) {
+            if (c instanceof Code code) {
+                sb.append(code.getLiteral()); // inline code in a heading, e.g. "Threads (`T:`)"
+            } else if (c instanceof Text t) {
                 sb.append(t.getLiteral());
             } else {
                 sb.append(extractPlainText(c));

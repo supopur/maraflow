@@ -7,9 +7,9 @@ see: [editor/fbd-canvas, ld/basics]
 
 # Keyboard Shortcuts and Navigation
 
-Every shortcut below is a default. **Settings > Keymap** lists all commands. There you can change a shortcut, give a command more than one, remove one, find a command by pressing its key, and import or export the whole keymap. A key in an editor's own list wins over the same key in the global list while that editor has focus.
+Every shortcut below is a default. **Settings > Keymap** lists all commands. There a shortcut can be changed or removed, a command can get more than one, a command can be found by pressing its key, and the whole keymap can be imported or exported. A key in an editor's own list wins over the same key in the global list while that editor has focus.
 
-On macOS `Cmd` stands for `⌘` and `Option` for `⌥`. On Windows and Linux read `Cmd` as `Ctrl` and `Option` as `Alt`.
+On macOS `Cmd` stands for `⌘` and `Option` for `⌥`. On Windows and Linux `Cmd` means `Ctrl` and `Option` means `Alt`.
 
 ## Files and Editing
 

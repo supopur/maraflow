@@ -133,4 +133,34 @@ class IoRefTest {
         assertEquals(1.0, and1.getInputs().get(2).getRuntimeValue(), "Maraview write on And1.X2 must not be overwritten by IREF2");
         assertEquals(1.0, and1.getOutputs().getFirst().getRuntimeValue(), "And1.Y should evaluate to 1.0");
     }
+
+    @Test
+    void clickedIrefCountsOnCounter() {
+        // In simulation a click on an IREF sets "<name>.Y" (FbdCanvas). That value must reach the
+        // wired input, so a counter fed from the IREF counts each click-on.
+        Project project = new Project();
+        Page page = project.getPages().getFirst();
+        page.getBlocks().clear();
+        page.getWires().clear();
+
+        BlockInstance iref = new BlockInstance(BlockCatalog.getById("IO.IREF"), "IREF1", 2, 2, 2, 10);
+        iref.setIoRefChannel("DI10");
+        BlockInstance ctu = new BlockInstance(BlockCatalog.getById("Main.Counters.CTU"), "CTU1", 10, 0, 4, 20);
+        page.getBlocks().add(iref);
+        page.getBlocks().add(ctu);
+        page.getWires().add(new Wire(iref.getId(), 0, ctu.getId(), 1, "IREF1.Y",
+                iref.getOutputPinAnchorGrid(0), ctu.getInputPinAnchorGrid(1)));
+
+        SimulationEngine sim = new SimulationEngine(() -> {});
+        sim.stepOnceForTesting(project, 10.0);
+        for (int n = 1; n <= 2; n++) {
+            sim.setOperandValue(project, "IREF1.Y", 1.0);
+            sim.stepOnceForTesting(project, 10.0);
+            sim.stepOnceForTesting(project, 10.0);
+            sim.setOperandValue(project, "IREF1.Y", 0.0);
+            sim.stepOnceForTesting(project, 10.0);
+            sim.stepOnceForTesting(project, 10.0);
+            assertEquals((double) n, ctu.getOutputs().get(1).getRuntimeValue(), "count after click " + n);
+        }
+    }
 }

@@ -25,8 +25,8 @@ A coil passes the power on unchanged, so a coil can sit in the middle of a netwo
 
 ## Editing a Network
 
-- Click a wire to select an insertion spot, or click an element to insert after it.
-- Insert from the favorites bar above the editor, with the number keys, or drag an element from the favorites bar or the library onto a wire. A blue marker shows where it lands.
+- Clicking a wire selects an insertion spot; clicking an element inserts after it.
+- Elements are inserted from the favorites bar above the editor, with the number keys, or by dragging an element from the favorites bar or the library onto a wire. A blue marker shows where it lands.
 
 | Key | Inserts |
 |---|---|
@@ -36,33 +36,33 @@ A coil passes the power on unchanged, so a coil can sit in the middle of a netwo
 | `4` | TON timer box |
 | `5` | Opens a branch |
 
-Right-click a favorites button for its variants, such as edge contacts, set and reset coils, or the other timers and counters.
+A right-click on a favorites button offers its variants, such as edge contacts, set and reset coils, or the other timers and counters.
 
-- A new contact or coil opens its operand field right away. Type the name and press `Enter`. The list below the field offers tags, board pins, memory bits, registers and box outputs that fit the element. `Tab` takes the first entry. A name the project does not know yet is created as a tag with the type the element needs.
-- Double-click an operand or press `Enter` on a selected element to change it. Double-click a box name to rename the box; operands that read its outputs follow the new name.
-- Drag an element to another wire to move it. Hold `Alt` while dropping to copy it.
+- A new contact or coil opens its operand field right away. The name is typed and confirmed with `Enter`. The list below the field offers tags, board pins, memory bits, registers and box outputs that fit the element. `Tab` takes the first entry. A name the project does not know yet is created as a tag with the type the element needs.
+- Double-clicking an operand, or `Enter` on a selected element, changes it. Double-clicking a box name renames the box; operands that read its outputs follow the new name.
+- Dragging an element to another wire moves it; holding `Alt` while dropping copies it.
 - `Left` and `Right` step through elements and wires, `Up` and `Down` step through networks, `Delete` removes the selection.
-- Double-click a network header to write its comment. Right-click a header for inserting, moving, duplicating and deleting networks and for the thread and order.
+- Double-clicking a network header edits its comment. The header's right-click menu inserts, moves, duplicates and deletes networks and sets the thread and order.
 
 ## Branches
 
-Series elements implement **AND**, parallel branches implement **OR**. Select one element, or a run of elements with `Shift`-click, and press `5` to open a branch around them. The new empty branch below is selected, so the next element goes straight into it. Branches nest to any depth. An emptied branch disappears, and so does the group around a single remaining branch.
+Series elements implement **AND**, parallel branches implement **OR**. Pressing `5` with one element, or a run of elements selected with `Shift`-click, opens a branch around them. The new empty branch below is selected, so the next element goes straight into it. Branches nest to any depth. An emptied branch disappears, and so does the group around a single remaining branch.
 
-A classic motor seal-in latches `DO0` around the momentary start button `DI0` while the stop button `DI1` stays closed:
+A classic motor seal-in latches `DO5` around the momentary start button `DI6` while the stop button `DI7` stays closed:
 
 ```ld
 rung "Start and stop with seal-in"
-  (no DI0 | no DO0) -> nc DI1 -> coil DO0
-live DI0=1 DI1=0 DO0=1
-caption "Power flows through DI0 or the holding contact DO0, then through DI1, to DO0."
+  (no DI6 | no DO5) -> nc DI7 -> coil DO5
+live DI6=1 DI7=0 DO5=1
+caption "Power flows through DI6 or the holding contact DO5, then through DI7, to DO5."
 ```
 
 Several outputs on parallel branches at the end of a network share the same power:
 
 ```ld
 rung "Pump with indicator"
-  no DI2 -> nc DI3 -> (coil DO1 | set M0)
-caption "DO1 follows the network, M0 latches."
+  no DI2 -> nc DI3 -> (coil DO9 | set M0)
+caption "DO9 follows the network, M0 latches."
 ```
 
 ## Timers and Counters
@@ -71,7 +71,7 @@ Boxes get an instance name such as `T1` or `C1`, unique in the project. Their ou
 
 ```ld
 rung "Fan runs on 2 s after the motor"
-  no DO0 -> box TON T1 PT=2000 -> coil DO2
+  no DO5 -> box TON T1 PT=2000 -> coil DO10
 rung "Count parts"
   pos DI4 -> box CTU C1 PV=10 -> coil M2
 caption "PT is in milliseconds. C1.Q switches M2 after ten parts."
@@ -79,4 +79,4 @@ caption "PT is in milliseconds. C1.Q switches M2 after ten parts."
 
 ## Online View
 
-While the simulation or a PLC watch runs, energized wires turn green and box pins show their values. Click a contact or a boolean operand to toggle it; click a numeric operand to type a new value.
+While the simulation or a PLC watch runs, energized wires turn green and box pins show their values. Clicking a contact or a boolean operand toggles it; clicking a numeric operand lets a new value be typed.

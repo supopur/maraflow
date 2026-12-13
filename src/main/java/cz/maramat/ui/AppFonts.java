@@ -9,6 +9,7 @@ import java.util.Set;
 public final class AppFonts {
     private static final String UI_FONT_FAMILY;
     private static final String MONO_FONT_FAMILY;
+    private static final String BLOCK_FONT_FAMILY;
 
     static {
         Set<String> available = new HashSet<>();
@@ -39,6 +40,20 @@ public final class AppFonts {
             }
         }
         MONO_FONT_FAMILY = chosenMono;
+
+        // Text inside FBD blocks. macOS draws it in Lucida Grande; Windows has no Lucida Grande, but every
+        // Windows ships Lucida Sans Unicode, the design Lucida Grande was made from (same shapes and widths,
+        // so blocks size the same). Segoe UI is avoided on purpose: it is hard to read at block sizes (7-9 px).
+        // Lucida Sans Unicode has no bold face; Java emboldens it for headers.
+        String[] preferredBlock = {"Lucida Grande", "Lucida Sans Unicode", "Lucida Sans", "DejaVu Sans", "Dialog"};
+        String chosenBlock = "Dialog";
+        for (String candidate : preferredBlock) {
+            if (available.contains(candidate.toLowerCase())) {
+                chosenBlock = candidate;
+                break;
+            }
+        }
+        BLOCK_FONT_FAMILY = chosenBlock;
     }
 
     private AppFonts() {}
@@ -51,8 +66,13 @@ public final class AppFonts {
         return MONO_FONT_FAMILY;
     }
 
+    public static String getBlockFontFamily() {
+        return BLOCK_FONT_FAMILY;
+    }
+
     private static final java.util.concurrent.ConcurrentHashMap<Long, Font> UI_FONT_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
     private static final java.util.concurrent.ConcurrentHashMap<Long, Font> MONO_FONT_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<Long, Font> BLOCK_FONT_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
 
     public static Font ui(int style, float size) {
         int pt = Math.round(size);
@@ -76,6 +96,12 @@ public final class AppFonts {
         int pt = Math.round(size);
         long key = ((long) style << 32) | (pt & 0xFFFFFFFFL);
         return MONO_FONT_CACHE.computeIfAbsent(key, k -> new Font(MONO_FONT_FAMILY, style, pt));
+    }
+
+    /** Font for text drawn on the FBD canvas: block headers, pins, flags, text elements. Size in canvas pixels. */
+    public static Font block(int style, int size) {
+        long key = ((long) style << 32) | (size & 0xFFFFFFFFL);
+        return BLOCK_FONT_CACHE.computeIfAbsent(key, k -> new Font(BLOCK_FONT_FAMILY, style, size));
     }
 
     public static Font canvasMono(float baseSize) {

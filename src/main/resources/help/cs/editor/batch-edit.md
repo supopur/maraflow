@@ -9,7 +9,7 @@ see: [editor/fbd-canvas, concepts/execution-order, editor/scope, editor/shortcut
 
 ## Menu canvasu
 
-Pravé tlačítko na canvas nebo na vybraný blok. Při výběru více bloků menu pracuje s celým výběrem.
+Menu se otevře pravým tlačítkem na canvasu nebo na vybraném bloku. Při výběru více bloků menu pracuje s celým výběrem.
 
 **Edit Selected** obsahuje:
 
@@ -35,7 +35,7 @@ Všechny piny zobrazených bloků i s připojením. Konstanty lze měnit na nep�
 
 ## Úprava více řádků
 
-- Vyberte řádky a upravte jednu buňku: hodnota se zapíše do stejného sloupce všech vybraných řádků.
+- Při výběru více řádků se hodnota upravené buňky zapíše do stejného sloupce všech vybraných řádků.
 - Úprava názvu u více řádků je přejmenuje v pořadí tabulky. `#` v názvu se nahradí 1, 2, 3; bez `#` se číslo připojí na konec. `Motor#_Run` dá `Motor1_Run`, `Motor2_Run`.
 - Pravé tlačítko na řádcích nabízí Thread, Color, **Renumber Order...** a **Rename with Pattern...**.
 - `Ctrl+C` zkopíruje vybrané buňky jako text oddělený tabulátory. `Ctrl+V` je vloží na vybranou buňku. Jedna zkopírovaná hodnota vyplní celý výběr, jeden zkopírovaný řádek vyplní každý vybraný řádek. **Copy Table** zkopíruje zobrazenou tabulku i s hlavičkou.

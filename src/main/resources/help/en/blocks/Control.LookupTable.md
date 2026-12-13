@@ -13,15 +13,18 @@ see: [blocks/Main.Conversion.UnpackBits]
 
 ## Example: 7-Segment Digit Decoder (`LUT` + `UnpackBits`)
 
-Decode a digit `0..9` into individual `A..G` segment outputs using `LUT` (in `Table (Exact Index)` mode) wired into `Main.Conversion.UnpackBits`:
+A digit `0..9` (here from the variable `Digit`) is decoded into individual `A..G` segment outputs by a `LUT` (in `Table (Exact Index)` mode) wired into `Main.Conversion.UnpackBits`:
 
 - `TableData`: `0=63, 1=6, 2=91, 3=79, 4=102, 5=109, 6=125, 7=7, 8=127, 9=111` (standard `gfedcba` bitmask, where `B0=A`, `B1=B`, ..., `B6=G`).
 
 ```fbd
-block lut Control.LookupTable at 4,1 name=Seg7Lut { X=2 }
-block unpk Main.Conversion.UnpackBits at 17,1 name=SegBits
+block dig  Visual.Vars.IntVar         at 1,3  name=Digit
+block lut  Control.LookupTable        at 13,2 name=Seg7Lut
+block unpk Main.Conversion.UnpackBits at 27,1 name=SegBits
+wire dig.Y -> lut.X
 wire lut.Y -> unpk.In
-caption "For X=2, LUT outputs 91 (0b1011011), so UnpackBits sets A=1, B=1, C=0, D=1, E=1, F=0, G=1."
+live dig.Y=2 lut.Y=91 lut.Err=0 unpk.B0=1 unpk.B1=1 unpk.B2=0 unpk.B3=1 unpk.B4=1 unpk.B5=0 unpk.B6=1 unpk.B7=0
+caption "LutMode = Table (Exact Index). For Digit = 2 the LUT outputs 91 (0b1011011), so B0..B6 light segments A, B, D, E and G. B0..B6 go to the segment outputs."
 ```
 
 {{auto:pins}}

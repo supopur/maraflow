@@ -7,11 +7,11 @@ see: [blocks/Main.Switches.Mux, blocks/Main.Conversion.UnpackBits, blocks/Visual
 
 # 7-Segment Display Driver with Mux and UnpackBits
 
-A 7-segment display ([Visual.Segment](help:blocks/Visual.Segment)) has 7 individual LED segments (`A` through `G`) plus a decimal point (`DP`). Instead of wiring separate comparators for every segment, you can encode each digit's pattern as a single integer bitmask, select the active digit with [Main.Switches.Mux](help:blocks/Main.Switches.Mux), and split it into boolean pins with [Main.Conversion.UnpackBits](help:blocks/Main.Conversion.UnpackBits).
+A 7-segment display ([Visual.Segment](help:blocks/Visual.Segment)) has 7 individual LED segments (`A` through `G`) plus a decimal point (`DP`). Instead of separate comparators for every segment, each digit's pattern can be encoded as a single integer bitmask: [Main.Switches.Mux](help:blocks/Main.Switches.Mux) selects the active digit and [Main.Conversion.UnpackBits](help:blocks/Main.Conversion.UnpackBits) splits it into boolean pins.
 
 ## Segment Bitmask Table (Bits B0..B6 -> A..G)
 
-Assign bit `0` (`1`) to `A`, bit `1` (`2`) to `B`, ..., bit `6` (`64`) to `G`:
+Bit `0` (`1`) is assigned to `A`, bit `1` (`2`) to `B`, ..., bit `6` (`64`) to `G`:
 
 | Digit | Segments Lit | Binary (`GFEDCBA`) | Decimal Bitmask |
 |---|---|---|---|
@@ -28,21 +28,27 @@ Assign bit `0` (`1`) to `A`, bit `1` (`2`) to `B`, ..., bit `6` (`64`) to `G`:
 
 ## Wiring Mux -> UnpackBits -> Segment
 
-In FBD, add extra input pins to `Mux` (up to `X9`) via its block properties or right-click menu, set each `X0..X9` constant to the decimal bitmask above, and connect `Mux.Y` into `UnpackBits.In`. Then wire `B0..B6` to `Segment` pins `A..G`:
+1. A [Mux](help:blocks/Main.Switches.Mux) gets **Input Count** `10` in its block properties, so it has inputs `X0..X9`.
+2. The bitmask of each digit from the table is typed into `X0..X9`.
+3. The digit is wired to `Adr`: `Mux` passes the input with that number to `Y`.
+4. `Y` is wired to [UnpackBits](help:blocks/Main.Conversion.UnpackBits), and its outputs `B0..B6` to the segments `A..G`.
 
 ```fbd
-block intvar1 Visual.Vars.IntVar at 2,3 name=Int2Code
-block mux1 Main.Switches.Mux at 11,2 name=Decoder { X0=63 X1=6 X2=91 X3=79 X4=102 X5=109 X6=125 X7=7 X8=127 X9=111 }
-block unpk81 Main.Conversion.UnpackBits at 21,1 name=Code2Seg
-block segment1 Visual.Segment at 31,1 name=Segment1
-wire intvar1.Y -> mux1.Adr
-wire mux1.Y -> unpk81.In
-wire unpk81.B0 -> segment1.A
-wire unpk81.B1 -> segment1.B
-wire unpk81.B2 -> segment1.C
-wire unpk81.B3 -> segment1.D
-wire unpk81.B4 -> segment1.E
-wire unpk81.B5 -> segment1.F
-wire unpk81.B6 -> segment1.G
-wire unpk81.B7 -> segment1.DP
+block digit Visual.Vars.IntVar         at 2,3  name=Digit
+block mux   Main.Switches.Mux          at 13,2 name=Patterns { X0=63 X1=6 X2=91 X3=79 X4=102 X5=109 X6=125 X7=7 X8=127 X9=111 }
+block unpk  Main.Conversion.UnpackBits at 27,1 name=ToSegments
+block seg   Visual.Segment             at 40,1 name=Display
+wire digit.Y -> mux.Adr
+wire mux.Y   -> unpk.In
+wire unpk.B0 -> seg.A
+wire unpk.B1 -> seg.B
+wire unpk.B2 -> seg.C
+wire unpk.B3 -> seg.D
+wire unpk.B4 -> seg.E
+wire unpk.B5 -> seg.F
+wire unpk.B6 -> seg.G
+live digit.Y=2 mux.Y=91 unpk.B0=1 unpk.B1=1 unpk.B2=0 unpk.B3=1 unpk.B4=1 unpk.B5=0 unpk.B6=1 unpk.B7=0
+caption "Digit = 2: Patterns picks X2 = 91, ToSegments splits it into bits, and the display shows 2."
 ```
+
+In this example the digit comes from an `IntVar` that can be changed during simulation. In a real program it is, for example, the `CV` of a counter or one digit of a measured value. A physical display is driven by wiring `B0..B6` to outputs (`OREF`) instead of the `Segment` block, or by the [CH455G](help:blocks/IO.CH455G) display driver, which does the decoding itself.

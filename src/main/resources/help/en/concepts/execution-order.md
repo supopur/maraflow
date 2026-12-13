@@ -20,4 +20,4 @@ Every block belongs to a **Thread (`T:`)** and has an integer **Order (`O:`)** i
 
 ## Avoiding 1-Scan Delays
 
-Blocks execute in ascending `O:` order. If block `A` feeds block `B`, ensure `A.O < B.O`. Use **Sort Execution Order** on the editor toolbar to automatically assign left-to-right topological order.
+Blocks execute in ascending `O:` order. If block `A` feeds block `B`, `A.O < B.O` avoids the delay. **Sort Execution Order** on the editor toolbar automatically assigns left-to-right topological order.

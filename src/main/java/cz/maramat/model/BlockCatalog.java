@@ -493,13 +493,13 @@ public final class BlockCatalog {
                 "Main.Execution.ReadReg", "Main/Execution", "ReadReg", "RdReg",
                 List.of(enPin()),
                 List.of(pin("Out", "Register Value", DataType.INT, "0")),
-                3, 2, false, true, 1.30
+                3, 3, false, true, 1.30
         ));
         reg(new BlockDefinition(
                 "Main.Execution.WriteReg", "Main/Execution", "WriteReg", "WrReg",
                 List.of(enPin(), pin("In", "Value To Store", DataType.INT, "0")),
                 List.of(pin("Out", "Stored Register Value", DataType.INT, "0")),
-                3, 2, false, true, 1.30
+                3, 3, false, true, 1.30
         ));
         reg(new BlockDefinition(
                 "Main.Execution.Interrupt", "Main/Execution", "Interrupt", "IntCap",

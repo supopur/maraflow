@@ -20,7 +20,9 @@ import java.util.regex.Pattern;
 
 /**
  * Ultra-lightweight Java2D renderer for fenced {@code ```diagram} blocks in Help markdown.
- * Supports {@code layout lr}, {@code layout td}, and {@code layout bus} topologies.
+ * Supports {@code layout lr} (an edge back to an earlier node is drawn as a loop under the row,
+ * one that skips nodes as an arc over it), {@code layout td}, {@code layout bus}, and
+ * {@code layout fan} (the first node on the left, an edge to each of the others stacked on the right).
  */
 public final class ArchDiagramRenderer {
 
@@ -130,12 +132,36 @@ public final class ArchDiagramRenderer {
         int pad = 16;
         int gapX = 56;
         int gapY = 44;
+        Map<String, Integer> order = new LinkedHashMap<>();
+        for (int i = 0; i < d.nodes().size(); i++) {
+            order.put(d.nodes().get(i).id(), i);
+        }
+        boolean loopBelow = false;
+        boolean loopAbove = false;
         if ("lr".equals(d.layout()) && !d.edges().isEmpty()) {
+            int maxEdgeW = 0;
+            for (EdgeSpec e : d.edges()) {
+                Integer fi = order.get(e.from());
+                Integer ti = order.get(e.to());
+                if (fi == null || ti == null) continue;
+                if (ti == fi + 1 || fi == ti + 1 && e.bidir()) {
+                    maxEdgeW = Math.max(maxEdgeW, fmE.stringWidth(e.label()));
+                } else if (ti < fi) {
+                    loopBelow = true;
+                } else {
+                    loopAbove = true;
+                }
+            }
+            gapX = Math.max(gapX, maxEdgeW + 26);
+        }
+        int loopRoom = 34;
+        int fanTrunkGap = 0;
+        if ("fan".equals(d.layout())) {
             int maxEdgeW = 0;
             for (EdgeSpec e : d.edges()) {
                 maxEdgeW = Math.max(maxEdgeW, fmE.stringWidth(e.label()));
             }
-            gapX = Math.max(gapX, maxEdgeW + 26);
+            fanTrunkGap = Math.max(24, maxEdgeW + 20);
         }
 
         int totalW = pad * 2;
@@ -171,7 +197,26 @@ public final class ArchDiagramRenderer {
             }
             totalW = Math.max(320, x + 20);
             totalH = pad + maxH + 54;
+        } else if ("fan".equals(d.layout()) && d.nodes().size() > 1) {
+            int colX = pad + nw[0] + 28 + fanTrunkGap;
+            int colW = 0;
+            int y = pad;
+            for (int i = 1; i < d.nodes().size(); i++) {
+                colW = Math.max(colW, nw[i]);
+            }
+            for (int i = 1; i < d.nodes().size(); i++) {
+                nw[i] = colW;
+                nx[i] = colX;
+                ny[i] = y;
+                y += nh[i] + 18;
+            }
+            int colBottom = y - 18;
+            nx[0] = pad;
+            ny[0] = pad + (colBottom - pad - nh[0]) / 2;
+            totalW = colX + colW + pad;
+            totalH = colBottom + pad;
         } else {
+            int top = pad + (loopAbove ? loopRoom : 0);
             int x = pad;
             int maxH = 0;
             for (int i = 0; i < d.nodes().size(); i++) {
@@ -179,11 +224,11 @@ public final class ArchDiagramRenderer {
             }
             for (int i = 0; i < d.nodes().size(); i++) {
                 nx[i] = x;
-                ny[i] = pad + (maxH - nh[i]) / 2;
+                ny[i] = top + (maxH - nh[i]) / 2;
                 x += nw[i] + gapX;
             }
             totalW = Math.max(220, x - gapX + pad);
-            totalH = pad * 2 + maxH + 14;
+            totalH = top + maxH + pad + 14 + (loopBelow ? loopRoom : 0);
         }
         tg.dispose();
 
@@ -213,40 +258,74 @@ public final class ArchDiagramRenderer {
             }
         } else {
             g.setStroke(new BasicStroke(1.4f));
+            int rowTop = Integer.MAX_VALUE;
+            int rowBottom = 0;
+            for (int i = 0; i < d.nodes().size(); i++) {
+                rowTop = Math.min(rowTop, ny[i]);
+                rowBottom = Math.max(rowBottom, ny[i] + nh[i]);
+            }
+            int fanTrunkX = d.nodes().isEmpty() ? 0 : nx[0] + nw[0] + 14;
             for (EdgeSpec e : d.edges()) {
                 Integer fi = idxMap.get(e.from());
                 Integer ti = idxMap.get(e.to());
                 if (fi == null || ti == null) continue;
-                int x1, y1, x2, y2;
+                int[] xs;
+                int[] ys;
+                int lx;
+                int ly;
+                boolean labelBelow = false;
                 if ("td".equals(d.layout())) {
-                    x1 = nx[fi] + nw[fi] / 2;
-                    y1 = ny[fi] + nh[fi];
-                    x2 = nx[ti] + nw[ti] / 2;
-                    y2 = ny[ti];
+                    xs = new int[]{nx[fi] + nw[fi] / 2, nx[ti] + nw[ti] / 2};
+                    ys = new int[]{ny[fi] + nh[fi], ny[ti]};
+                    lx = xs[0] + 8;
+                    ly = (ys[0] + ys[1]) / 2 + 4;
+                } else if ("fan".equals(d.layout())) {
+                    int x0 = nx[fi] + nw[fi];
+                    int y0 = ny[fi] + nh[fi] / 2;
+                    int y1 = ny[ti] + nh[ti] / 2;
+                    xs = new int[]{x0, fanTrunkX, fanTrunkX, nx[ti]};
+                    ys = new int[]{y0, y0, y1, y1};
+                    lx = fanTrunkX + 8;
+                    ly = y1 - 6;
+                } else if (ti > fi + 1 || (ti < fi && !(fi == ti + 1 && e.bidir()))) {
+                    boolean below = ti < fi;
+                    int sx = nx[fi] + nw[fi] / 2 + (below ? 0 : 0);
+                    int tx = nx[ti] + nw[ti] / 2;
+                    int y0 = below ? ny[fi] + nh[fi] : ny[fi];
+                    int y1 = below ? ny[ti] + nh[ti] : ny[ti];
+                    int yl = below ? rowBottom + loopRoom - 8 : rowTop - loopRoom + 8;
+                    xs = new int[]{sx, sx, tx, tx};
+                    ys = new int[]{y0, yl, yl, y1};
+                    lx = (sx + tx) / 2 - fmE.stringWidth(e.label()) / 2;
+                    ly = below ? yl - 5 : yl - 5;
+                    labelBelow = true;
                 } else {
-                    x1 = nx[fi] + nw[fi];
-                    y1 = ny[fi] + nh[fi] / 2;
-                    x2 = nx[ti];
-                    y2 = ny[ti] + nh[ti] / 2;
+                    boolean back = ti < fi;
+                    int x1 = back ? nx[fi] : nx[fi] + nw[fi];
+                    int x2 = back ? nx[ti] + nw[ti] : nx[ti];
+                    int y = ny[fi] + nh[fi] / 2;
+                    xs = new int[]{x1, x2};
+                    ys = new int[]{y, ny[ti] + nh[ti] / 2};
+                    lx = (x1 + x2) / 2 - fmE.stringWidth(e.label()) / 2;
+                    ly = y - 6;
                 }
                 g.setColor(new Color(0x44, 0x55, 0x66));
-                g.drawLine(x1, y1, x2, y2);
-                drawArrowHead(g, x1, y1, x2, y2);
+                g.drawPolyline(xs, ys, xs.length);
+                int n = xs.length;
+                drawArrowHead(g, xs[n - 2], ys[n - 2], xs[n - 1], ys[n - 1]);
                 if (e.bidir()) {
-                    drawArrowHead(g, x2, y2, x1, y1);
+                    drawArrowHead(g, xs[1], ys[1], xs[0], ys[0]);
                 }
                 if (!e.label().isEmpty()) {
                     g.setFont(edgeFont);
-                    int lw = fmE.stringWidth(e.label());
-                    int mx = (x1 + x2) / 2;
-                    int my = (y1 + y2) / 2;
-                    if ("td".equals(d.layout())) {
+                    g.setColor(new Color(0x22, 0x22, 0x22));
+                    if (labelBelow) {
+                        int lw = fmE.stringWidth(e.label());
+                        g.setColor(Color.WHITE);
+                        g.fillRect(lx - 3, ly - fmE.getAscent(), lw + 6, fmE.getHeight());
                         g.setColor(new Color(0x22, 0x22, 0x22));
-                        g.drawString(e.label(), mx + 8, my + 4);
-                    } else {
-                        g.setColor(new Color(0x22, 0x22, 0x22));
-                        g.drawString(e.label(), mx - lw / 2, my - 6);
                     }
+                    g.drawString(e.label(), lx, ly);
                 }
             }
         }

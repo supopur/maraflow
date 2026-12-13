@@ -11,11 +11,11 @@ The Scope records pins, ST variables, tags and I/O registers during simulation a
 
 ## Channels
 
-- Add from the canvas: right-click a pin and choose **Add to Scope**, or select blocks and use **Edit Selected > Add Outputs to Scope**.
-- Add from the Scope: **Add...** opens a filterable list of every signal in the project. `Space` toggles the selected rows.
-- Add from **Edit Blocks > Pins**: the Scope column.
+- Adding from the canvas: **Add to Scope** in a pin's right-click menu, or **Edit Selected > Add Outputs to Scope** for selected blocks.
+- Adding from the Scope: **Add...** opens a filterable list of every signal in the project. `Space` toggles the selected rows.
+- Adding from **Edit Blocks > Pins**: the Scope column.
 - The channel table shows the latest value and, for the visible range or the range between cursors, Min, Max and Mean.
-- Double-click a channel name to change its color. Right-click for pane, visibility, trigger source and removal.
+- Double-clicking a channel name changes its color. The right-click menu sets pane, visibility and trigger source, and removes the channel.
 - Renaming a block keeps its channels and their recorded data.
 
 ## Panes
@@ -26,7 +26,7 @@ INT and LONG traces are drawn as steps, FLOAT traces as lines. When a pixel colu
 
 ## Time Base
 
-**Time/div** sets the visible window as ten divisions. Type any value, for example `250 ms` or `1.5 s`.
+**Time/div** sets the visible window as ten divisions. Any value can be typed, for example `250 ms` or `1.5 s`.
 
 | Input | Action |
 |---|---|
@@ -50,13 +50,13 @@ Panning or zooming leaves Follow. Recording continues; **Follow** jumps back to 
 | Normal | Shows the last triggered frame and waits for the next one |
 | Single | Captures one frame, then stops |
 
-The trigger compares the source channel against **Level** on a Rising, Falling or Either edge. The crossing time is interpolated between samples. **Pre** is the share of the window before the trigger point. On the plot, drag the triangle at the right edge of the source pane to set the level and the marker at the top to set the position. In triggered modes the time axis is relative to the trigger.
+The trigger compares the source channel against **Level** on a Rising, Falling or Either edge. The crossing time is interpolated between samples. **Pre** is the share of the window before the trigger point. On the plot, dragging the triangle at the right edge of the source pane sets the level, and dragging the marker at the top sets the position. In triggered modes the time axis is relative to the trigger.
 
 **Stop** halts recording, **Run** resumes it, **Single** arms one capture, **Clear** drops all samples. History depth is set in **Options > Settings**, as samples per channel.
 
 ## Cursors
 
-**Cursors** or `C` shows cursors A and B. Drag them, or right-click the plot and choose **Cursor A Here** or **Cursor B Here**. The readout shows A, B, dt and 1/dt. With a trigger the cursor times count from the trigger point, so the cursors stay put from frame to frame. The channel table shows each value at A, at B and the difference, and Min, Max and Mean between the cursors.
+**Cursors** or `C` shows cursors A and B. They can be dragged, or placed with **Cursor A Here** or **Cursor B Here** in the plot's right-click menu. The readout shows A, B, dt and 1/dt. With a trigger the cursor times count from the trigger point, so the cursors stay put from frame to frame. The channel table shows each value at A, at B and the difference, and Min, Max and Mean between the cursors.
 
 ## Export
 

@@ -11,12 +11,18 @@ see: [blocks/Main.Counters.CTU]
 
 ## Example
 
-Dispense a batch of 5 items, counting down to zero:
+Dispensing a batch of 5 items. The start button loads the batch size, the item sensor counts down, and the feeder runs while items remain.
 
 ```fbd
-block ctd Main.Counters.CTD at 10,1 name=BatchLeft { PV=5 LD=0 }
-live ctd.Q=0
-caption "Pulse LD=1 to load PV=5 into CV, then pulse CD to count down to 0."
+block sen IO.IREF           at 1,4  channel=DI2 name=ItemSensor
+block st  IO.IREF           at 1,5  channel=DI3 name=StartBtn
+block ctd Main.Counters.CTD at 11,1 name=BatchLeft neg=Q { PV=5 }
+block out IO.OREF           at 25,3 channel=DO4 name=Feeder
+wire sen.Y -> ctd.CD
+wire st.Y  -> ctd.LD
+wire ctd.Q -> out.X
+live ctd.CV=2 out.X=1
+caption "Q is negated: the feeder on DO4 runs while CV > 0. Two items are still to come; at CV = 0 the feeder stops until the next start."
 ```
 
 {{auto:pins}}

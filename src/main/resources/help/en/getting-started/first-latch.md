@@ -1,27 +1,46 @@
 ---
-title: First Circuit: Start / Stop Latch in FBD
-tags: [fbd, latch, rs, and, beginner]
+title: "First Circuit: Start / Stop of a Motor"
+tags: [fbd, latch, rs, start, stop, motor, beginner]
 level: beginner
-see: [getting-started/scan-cycle, blocks/Bool.RS, blocks/Bool.And]
+see: [getting-started/scan-cycle, getting-started/simulate, blocks/Bool.RS, blocks/Bool.SR]
 ---
 
-# First Circuit: Start / Stop Latch in FBD
+# First Circuit: Start / Stop of a Motor
 
-A **Start / Stop latch** keeps an output energized after a momentary start pulse until a stop signal resets it.
+The most common circuit in automation: a motor starts with a **Start** push button and keeps running after the button is released, until someone presses **Stop**. A push button gives `1` only while it is held, so the PLC has to remember that the motor was started. A **latch** (memory) block does exactly that.
 
-## Wiring an AND Gate into an RS Latch
+## The circuit
 
-In the diagram below, `And1` requires both `X1` and `X2` to be `1` before setting `Latch` (`Bool.RS`).
+- `DI2`: Start push button (normally open)
+- `DI3`: Stop push button
+- `DO4`: motor contactor
 
 ```fbd
-block a  Bool.And  at 3,1  name=EnableAnd  { X1=1  X2=1 }
-block rs Bool.RS   at 15,1 name=MotorLatch
-wire a.Y -> rs.S
-live a.Y=1 rs.Q=1
-caption "When both X1 and X2 are 1, EnableAnd.Y drives MotorLatch.S and sets Q=1."
+block start IO.IREF at 2,3 channel=DI2
+block stop  IO.IREF at 2,4 channel=DI3
+block rs    Bool.RS at 12,0 name=MotorLatch
+block motor IO.OREF at 24,2 channel=DO4
+wire start.Y -> rs.S
+wire stop.Y  -> rs.R
+wire rs.Q    -> motor.X
+caption "Start (DI2) sets the latch, Stop (DI3) resets it, the latch output Q drives the motor (DO4)."
 ```
 
-## Dominant Reset vs. Dominant Set
+How it behaves:
 
-- [Bool.RS](help:blocks/Bool.RS) is **reset-dominant**: if both `S=1` and `R=1` in the same scan, `Q` becomes `0` (safe for motor stop circuits).
-- [Bool.SR](help:blocks/Bool.SR) is **set-dominant**: if both `S=1` and `R=1`, `Q` becomes `1`.
+1. Start is pressed: `S = 1`, the latch sets, `Q = 1` and the motor runs.
+2. Start is released: `S = 0`, but `Q` stays `1`. The latch remembers.
+3. Stop is pressed: `R = 1`, the latch resets, `Q = 0` and the motor stops.
+
+## Building the circuit
+
+1. Two **I/O > IREF** blocks and one **I/O > OREF** block are dragged onto the page. A double-click on each opens its properties, where the channel is chosen (`DI2`, `DI3`, `DO4`).
+2. A **Bool > RS** block goes between them.
+3. Wires are drawn by dragging from an output pin (right side of a block) to an input pin (left side).
+4. `F5` starts the simulation. A click on `DI2` presses Start (a second click releases it): `DO4` turns on and stays on. Two clicks on `DI3` press and release Stop: `DO4` turns off. More in [Simulating a Program](help:getting-started/simulate).
+
+## Why RS and not SR
+
+What if both buttons are pressed at the same time? [RS](help:blocks/Bool.RS) is **reset-dominant**: when `S = 1` and `R = 1`, the output goes to `0`. Stop wins, which is the right behaviour for a motor. [SR](help:blocks/Bool.SR) is **set-dominant**: Set wins. It suits only places where staying on is the safe state.
+
+> **Wiring safety:** on a real machine the Stop button is usually wired as normally closed, so a broken wire stops the motor. Then the input is `1` when all is well, and it is inverted before `R` (with **Negate Pin** in the context menu of the `R` pin, or with a [Not](help:blocks/Bool.Not) block).

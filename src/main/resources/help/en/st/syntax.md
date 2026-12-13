@@ -25,8 +25,8 @@ Three comment styles are supported:
 
 | Type | Aliases | Description |
 |---|---|---|
-| `BOOL` | — | Boolean (`TRUE` / `FALSE` or `1` / `0`) |
-| `INT` | — | 32-bit signed integer (default for unrecognized type names) |
+| `BOOL` | | Boolean (`TRUE` / `FALSE` or `1` / `0`) |
+| `INT` | | 32-bit signed integer (default for unrecognized type names) |
 | `LONG` | `LINT`, `DINT` | 64-bit signed integer |
 | `FLOAT` | `REAL`, `LREAL` | Floating-point number |
 
@@ -41,11 +41,11 @@ Numeric literals support underscores and base prefixes:
 
 | Operand | Type | Description |
 |---|---|---|
-| `DI0`, `DI1`, ... | `BOOL` | Digital input channels |
-| `DO0`, `DO1`, ... | `BOOL` | Digital output channels |
-| `AI0`, `AI1`, ... | `FLOAT` | Analog input channels |
-| `AO0`, `AO1`, ... | `FLOAT` | Analog output channels |
-| `PWM0`, `PWM1`, ... | `FLOAT` | PWM output duty cycle (`0.0` to `100.0`) |
+| `DI2` ... `DI27` | `BOOL` | Digital input channels (pins 2..7 and 9..27) |
+| `DO2` ... `DO27` | `BOOL` | Digital output channels. `DO5` and `DI5` are the same pin: each pin works either as an input or as an output |
+| `AI0` ... `AI3` | `INT` | Analog input channels (raw 12-bit ADC value) |
+| `AO0`, `AO1` | `INT` | Analog output channels (raw 12-bit DAC value) |
+| `PWM4`, `PWM5`, ... | `FLOAT` | PWM output duty cycle (`0.0` to `100.0`) on a pin with hardware PWM (4..7, 9..12, 23, 24) |
 | `M0`, `M1`, ... | `BOOL` | Internal boolean memory markers |
 | `REG_0`, `REG_1`, ... | `INT` / `FLOAT` | Retentive 32-bit registers |
 
@@ -54,7 +54,7 @@ Numeric literals support underscores and base prefixes:
 | Operator | Meaning |
 |---|---|
 | `:=` | Assignment (`x := 10;`) |
-| `=>` | Output parameter binding (`TON(IN := DI0, PT := 500, Q => DO0);`) |
+| `=>` | Output parameter binding (`TON(IN := DI2, PT := 500, Q => DO3);`) |
 | `=`, `<>`, `<`, `<=`, `>`, `>=` | Comparison |
 | `+`, `-`, `*`, `/`, `**`, `MOD` | Arithmetic (`**` is exponentiation) |
 | `AND` (or `&`), `OR`, `XOR`, `NOT` | Boolean / logic |
