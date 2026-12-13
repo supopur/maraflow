@@ -159,7 +159,7 @@ public class LadderCanvas extends JPanel {
     }
 
     private void applyThemeColors() {
-        setBackground(AppSettings.get().isDarkMode() ? new Color(0x1B, 0x1D, 0x21) : Color.WHITE);
+        setBackground(cz.maramat.ui.EditorBackground.color(AppSettings.get().isDarkMode()));
     }
 
     // =====================================================================

@@ -1,5 +1,6 @@
 package cz.maramat.ui.dialogs;
 
+import cz.maramat.classroom.Classroom;
 import cz.maramat.io.MflProjectSerializer;
 import cz.maramat.model.BlockCatalog;
 import cz.maramat.model.BlockDefinition;
@@ -63,6 +64,8 @@ public class NewProjectWizardDialog extends JDialog {
     private JTextField projectNameField;
     private JTextField locationDirField;
     private JCheckBox saveImmediatelyCheck;
+    /** Classroom test mode; only shown on a PC set up for a classroom. */
+    private JCheckBox protectedCheck;
     private JTextField authorField;
     private JTextArea descriptionArea;
 
@@ -244,6 +247,16 @@ public class NewProjectWizardDialog extends JDialog {
         gbc.fill = GridBagConstraints.BOTH;
         p.add(new JScrollPane(descriptionArea), gbc);
 
+        if (Classroom.current().isEnrolled()) {
+            protectedCheck = new JCheckBox("Protected", false);
+            protectedCheck.setToolTipText("For tests: the project opens only on this workstation and the teacher's PC.");
+            row++;
+            gbc.gridx = 1; gbc.gridy = row; gbc.weightx = 1.0; gbc.weighty = 0;
+            gbc.fill = GridBagConstraints.HORIZONTAL;
+            gbc.anchor = GridBagConstraints.WEST;
+            p.add(protectedCheck, gbc);
+        }
+
         return p;
     }
 
@@ -418,6 +431,10 @@ public class NewProjectWizardDialog extends JDialog {
         }
         proj.setAuthor(authorField.getText().trim());
         proj.setDescription(descriptionArea.getText().trim());
+        if (protectedCheck != null && protectedCheck.isSelected()) {
+            proj.setProtectedProject(true);
+            proj.getAuditTrail().add(Classroom.current().auditEntry("created"));
+        }
 
         if (saveImmediatelyCheck.isSelected()) {
             File dir = new File(locationDirField.getText().trim());

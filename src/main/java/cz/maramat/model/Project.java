@@ -28,6 +28,11 @@ public class Project {
     private final List<Page> pages = new CopyOnWriteArrayList<>();
     private final Map<String, DataType> symbolicTags = new LinkedHashMap<>();
     private final Map<String, String> symbolicTagDescriptions = new LinkedHashMap<>();
+    /** Classroom test mode: saved encrypted, openable only on its workstation and a teacher PC. */
+    private boolean protectedProject = false;
+    /** The workstation a protected project belongs to when a teacher PC opened it; null means this PC. */
+    private String protectedOwnerMachine = null;
+    private final List<AuditEntry> auditTrail = new ArrayList<>();
 
     public Project() {
         pages.add(new Page("Page 1", IecLanguage.FBD));
@@ -442,6 +447,27 @@ public class Project {
 
     public boolean isDirty() {
         return dirty;
+    }
+
+    public boolean isProtectedProject() {
+        return protectedProject;
+    }
+
+    public void setProtectedProject(boolean protectedProject) {
+        this.protectedProject = protectedProject;
+    }
+
+    public String getProtectedOwnerMachine() {
+        return protectedOwnerMachine;
+    }
+
+    public void setProtectedOwnerMachine(String machineId) {
+        this.protectedOwnerMachine = machineId;
+    }
+
+    /** The history of a protected project, oldest first. Empty for normal projects. */
+    public List<AuditEntry> getAuditTrail() {
+        return auditTrail;
     }
 
     public void setDirty(boolean dirty) {

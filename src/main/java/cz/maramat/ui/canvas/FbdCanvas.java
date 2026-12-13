@@ -2674,7 +2674,7 @@ public class FbdCanvas extends JPanel {
 
     private void applyThemeColors() {
         boolean dark = AppSettings.get().isDarkMode();
-        setBackground(dark ? new Color(0x1B, 0x1D, 0x21) : Color.WHITE);
+        setBackground(cz.maramat.ui.EditorBackground.color(dark));
         cachedGridPaint = null;
     }
 

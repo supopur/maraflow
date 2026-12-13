@@ -569,7 +569,7 @@ public class StEditorPanel extends JPanel {
             }
         });
         boolean dark = AppSettings.get().isDarkMode();
-        codePane.setBackground(dark ? new Color(0x1B, 0x1D, 0x21) : Color.WHITE);
+        codePane.setBackground(cz.maramat.ui.EditorBackground.color(dark));
         codePane.setForeground(dark ? new Color(0xF5, 0xF7, 0xFA) : new Color(0x14, 0x18, 0x1F));
         codePane.setCaretColor(dark ? Color.WHITE : Color.BLACK);
 
@@ -644,7 +644,7 @@ public class StEditorPanel extends JPanel {
             varTable.setGridColor(dark ? new Color(0x3A, 0x3F, 0x48) : new Color(0xC8, 0xCC, 0xD2));
         }
         if (codePane != null) {
-            codePane.setBackground(dark ? new Color(0x1B, 0x1D, 0x21) : Color.WHITE);
+            codePane.setBackground(cz.maramat.ui.EditorBackground.color(dark));
             codePane.setForeground(dark ? new Color(0xF5, 0xF7, 0xFA) : new Color(0x14, 0x18, 0x1F));
             codePane.setCaretColor(dark ? Color.WHITE : Color.BLACK);
         }

@@ -444,6 +444,7 @@ public class MainWindow extends JFrame {
         floatingPageWindows.clear();
         simEngine.stopSimulation(project);
         projectOpen = false;
+        applyProtectedTint(false);
         homeScreenPanel.setRecentFiles(recentFiles);
         rootCardLayout.show(rootCardPanel, CARD_HOME);
         setTitle("Maraflow V" + cz.maramat.update.UpdateClient.displayVersion(Project.VERSION) + " - PLC Programming Environment");
@@ -466,6 +467,15 @@ public class MainWindow extends JFrame {
         syncActivePageToCanvases(0);
         rootCardLayout.show(rootCardPanel, CARD_IDE);
         refreshTitles();
+        applyProtectedTint(project.isProtectedProject());
+    }
+
+    /** Tints the editors while a protected (classroom test) project is open. */
+    private void applyProtectedTint(boolean protectedProject) {
+        if (EditorBackground.isProtectedProject() == protectedProject) return;
+        EditorBackground.setProtectedProject(protectedProject);
+        SwingUtilities.updateComponentTreeUI(this);
+        repaint();
     }
 
     private void syncActivePageToCanvases(int pageIndex) {
@@ -598,6 +608,14 @@ public class MainWindow extends JFrame {
             int altIndex = (pageIndex == 0) ? 1 : pageIndex - 1;
             pageTabBar.setActivePageIndex(altIndex);
         }
+    }
+
+    /** Set by the classroom simulator (test sources) so the simulated PCs' windows are told apart. */
+    private static final String TITLE_SUFFIX = System.getProperty("maraflow.titleSuffix", "");
+
+    @Override
+    public void setTitle(String title) {
+        super.setTitle(TITLE_SUFFIX.isEmpty() ? title : title + "   [" + TITLE_SUFFIX + "]");
     }
 
     private void refreshTitles() {
@@ -1717,6 +1735,15 @@ public class MainWindow extends JFrame {
 
         try {
             Project externalProj = MflProjectSerializer.loadProject(fc.getSelectedFile());
+            if (project.isProtectedProject() && !externalProj.isProtectedProject()) {
+                project.getAuditTrail().add(cz.maramat.classroom.Classroom.current()
+                        .auditEntry("import blocked: " + fc.getSelectedFile().getName()));
+                project.setDirty(true);
+                JOptionPane.showMessageDialog(this,
+                        "Pages can only be imported into a protected project from another protected project.",
+                        "Import Page / Macro", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
             String[] pageNames = externalProj.getPages().stream().map(Page::getName).toArray(String[]::new);
             if (pageNames.length == 0) return;
 

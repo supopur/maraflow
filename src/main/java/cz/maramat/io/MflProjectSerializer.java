@@ -1,5 +1,8 @@
 package cz.maramat.io;
 
+import cz.maramat.classroom.Classroom;
+import cz.maramat.classroom.ClassroomCrypto;
+import cz.maramat.model.AuditEntry;
 import cz.maramat.model.BlockCatalog;
 import cz.maramat.model.BlockDefinition;
 import cz.maramat.model.BlockInstance;
@@ -26,7 +29,6 @@ import java.awt.Color;
 import java.awt.Point;
 import java.awt.geom.Point2D;
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.util.List;
@@ -236,6 +238,25 @@ public final class MflProjectSerializer {
             }
         }
 
+        byte[] fileBytes;
+        if (project.isProtectedProject()) {
+            Classroom classroom = Classroom.current();
+            project.getAuditTrail().add(classroom.auditEntry("saved"));
+            writeAuditTrail(props, project.getAuditTrail());
+            java.io.ByteArrayOutputStream xml = new java.io.ByteArrayOutputStream();
+            props.storeToXML(xml, "Maraflow PLC Project (.mfl)", "UTF-8");
+            try {
+                fileBytes = classroom.seal(xml.toByteArray(), project.getProtectedOwnerMachine());
+            } catch (IOException ex) {
+                project.getAuditTrail().removeLast();
+                throw ex;
+            }
+        } else {
+            java.io.ByteArrayOutputStream xml = new java.io.ByteArrayOutputStream();
+            props.storeToXML(xml, "Maraflow PLC Project (.mfl)", "UTF-8");
+            fileBytes = xml.toByteArray();
+        }
+
         java.nio.file.Path targetPath = file.toPath();
         java.nio.file.Path parentDir = targetPath.getParent();
         if (parentDir != null) {
@@ -246,7 +267,7 @@ public final class MflProjectSerializer {
                 ".maraflow_save_", ".tmp");
         try {
             try (FileOutputStream out = new FileOutputStream(tmpPath.toFile())) {
-                props.storeToXML(out, "Maraflow PLC Project (.mfl)", "UTF-8");
+                out.write(fileBytes);
             }
             try {
                 java.nio.file.Files.move(tmpPath, targetPath,
@@ -434,14 +455,42 @@ public final class MflProjectSerializer {
         }
     }
 
-    public static Project loadProject(File file) throws IOException {
-        Properties props = new Properties();
-        try (FileInputStream in = new FileInputStream(file)) {
-            props.loadFromXML(in);
+    private static void writeAuditTrail(Properties props, List<AuditEntry> trail) {
+        props.setProperty("classroom.audit.count", Integer.toString(trail.size()));
+        for (int i = 0; i < trail.size(); i++) {
+            props.setProperty("classroom.audit." + i, trail.get(i).encode());
         }
+    }
+
+    private static List<AuditEntry> readAuditTrail(Properties props) {
+        List<AuditEntry> trail = new java.util.ArrayList<>();
+        int n = Integer.parseInt(props.getProperty("classroom.audit.count", "0"));
+        for (int i = 0; i < n; i++) {
+            String line = props.getProperty("classroom.audit." + i);
+            AuditEntry e = line == null ? null : AuditEntry.decode(line);
+            if (e != null) trail.add(e);
+        }
+        return trail;
+    }
+
+    public static Project loadProject(File file) throws IOException {
+        byte[] fileBytes = java.nio.file.Files.readAllBytes(file.toPath());
+        Properties props = new Properties();
+        Classroom.Opened opened = null;
+        if (ClassroomCrypto.isSealed(fileBytes)) {
+            opened = Classroom.current().unseal(fileBytes);
+            fileBytes = opened.plaintext();
+        }
+        props.loadFromXML(new java.io.ByteArrayInputStream(fileBytes));
         Project project = new Project();
         project.getPages().clear();
         project.setProjectFile(file);
+        if (opened != null) {
+            project.setProtectedProject(true);
+            project.setProtectedOwnerMachine(opened.ownMachine() ? null : opened.machineId());
+            project.getAuditTrail().addAll(readAuditTrail(props));
+            project.getAuditTrail().add(Classroom.current().auditEntry("opened"));
+        }
         project.setProjectName(props.getProperty("project.name", "test"));
         project.setAuthor(props.getProperty("project.author", ""));
         project.setDescription(props.getProperty("project.description", ""));
