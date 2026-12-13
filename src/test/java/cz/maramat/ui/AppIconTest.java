@@ -11,7 +11,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class AppIconTest {
 
     @Test
-    void rendersAllMacOsSizesWithRoundedTransparentCornersAndWhiteTile() {
+    void rendersAllMacOsSizesWithRoundedTransparentCornersAndLightTile() {
         List<Image> icons = AppIcon.createIconImages();
         assertEquals(8, icons.size(), "Expected 16, 32, 48, 64, 128, 256, 512, 1024 px icons");
 
@@ -29,9 +29,16 @@ class AppIconTest {
         int cornerAlpha = (img1024.getRGB(0, 0) >>> 24) & 0xFF;
         assertEquals(0, cornerAlpha, "Outer corner should be transparent");
 
-        // Inside the tile (e.g. near top-left padding inside rounded rect) must be solid white
-        int whitePx = img1024.getRGB(220, 220);
-        assertEquals(0xFFFFFFFF, whitePx, "Tile background should be white");
+        // Inside the tile the background is opaque and near white: the squircle has a faint
+        // white-to-light-blue vertical gradient, so check top and bottom rather than exact white.
+        for (int y : new int[]{150, 220, 860}) {
+            int px = img1024.getRGB(220, y);
+            assertEquals(0xFF, (px >>> 24) & 0xFF, "Tile should be opaque at y=" + y);
+            for (int shift = 0; shift <= 16; shift += 8) {
+                assertTrue(((px >> shift) & 0xFF) >= 0xE0,
+                        String.format("Tile should be near white at y=%d, was %08X", y, px));
+            }
+        }
 
         // Center of MRF logo should contain #0f60aa blue pixels
         boolean foundBlue = false;
