@@ -1,14 +1,26 @@
 package cz.maramat.comm;
 
-import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.URISyntaxException;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileVisitOption;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.security.CodeSource;
+import java.util.ArrayList;
+import java.util.EnumSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -28,47 +40,218 @@ public final class Dfu {
     /** The version and model a firmware image declares. */
     public record FirmwareTag(String version, int model) {}
 
+    /** Device presence reported by a DFU tool's listing. */
+    public enum Status { ATTACHED, NO_PERMISSION, ABSENT }
+
+    /** Result of probing candidate DFU tools for the STM32 bootloader. */
+    public record Probe(Status status, String tool) {
+        public static final Probe ABSENT = new Probe(Status.ABSENT, null);
+    }
+
     private Dfu() {}
 
     public static boolean isStm32Cli(String tool) {
         return tool.toLowerCase(Locale.ROOT).contains("stm32_programmer_cli");
     }
 
-    /** dfu-util or STM32_Programmer_CLI from PATH or the usual install folders, or null. */
-    public static String detectTool() {
-        String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+    /** Bundled {@code dfu-util} folder next to MaraFlow's JAR, or null in dev/unpacked runs. */
+    static Path bundledDir() {
+        try {
+            CodeSource cs = Dfu.class.getProtectionDomain().getCodeSource();
+            if (cs == null) return null;
+            URL loc = cs.getLocation();
+            if (loc == null || !"file".equalsIgnoreCase(loc.getProtocol())) return null;
+            Path codePath = Path.of(loc.toURI());
+            if (Files.isDirectory(codePath)) return null;
+            Path parent = codePath.getParent();
+            return parent != null ? parent.resolve("dfu-util") : null;
+        } catch (SecurityException | URISyntaxException | IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    /** Ordered, deduplicated DFU tool candidates on this machine (bundled, PATH, known installs). */
+    public static List<String> detectTools() {
+        String osName = System.getProperty("os.name", "");
+        Map<String, String> env = System.getenv();
+        List<String> base = candidateTools(
+                osName,
+                env.get("PATH"),
+                System.getProperty("user.home"),
+                env,
+                bundledDir(),
+                p -> Files.isRegularFile(p) && Files.isExecutable(p));
+        if (!osName.toLowerCase(Locale.ROOT).contains("win")) {
+            return base;
+        }
+        List<String> result = new ArrayList<>(base);
+        Set<String> seen = new LinkedHashSet<>();
+        for (String c : result) {
+            seen.add(c.toLowerCase(Locale.ROOT));
+        }
+        for (String root : windowsRoots(env)) {
+            Path stDir = Path.of(joinPath(true, root, "STMicroelectronics"));
+            if (!Files.isDirectory(stDir)) continue;
+            findWindowsStmCli(stDir, path -> {
+                String s = path.toString();
+                if (seen.add(s.toLowerCase(Locale.ROOT))) {
+                    result.add(s);
+                }
+            });
+        }
+        return List.copyOf(result);
+    }
+
+    /**
+     * Pure candidate-tool selection for unit tests: bundled dfu-util, dfu-util on PATH,
+     * STM32_Programmer_CLI on PATH, then OS-specific install locations, deduplicated.
+     */
+    static List<String> candidateTools(String osName, String pathEnv, String userHome,
+                                       Map<String, String> env, Path bundledDir,
+                                       Predicate<Path> isExecutable) {
+        String os = osName == null ? "" : osName.toLowerCase(Locale.ROOT);
         boolean win = os.contains("win");
+        boolean mac = !win && os.contains("mac");
         String dfuName = win ? "dfu-util.exe" : "dfu-util";
         String stmName = win ? "STM32_Programmer_CLI.exe" : "STM32_Programmer_CLI";
 
-        String pathEnv = System.getenv("PATH");
-        if (pathEnv != null) {
-            for (String dir : pathEnv.split(File.pathSeparator)) {
-                if (dir.isBlank()) continue;
-                Path d = Path.of(dir.trim(), dfuName);
-                if (Files.isExecutable(d)) return d.toString();
-                Path s = Path.of(dir.trim(), stmName);
-                if (Files.isExecutable(s)) return s.toString();
+        List<Path> raw = new ArrayList<>();
+        if (bundledDir != null) {
+            raw.add(Path.of(joinPath(win, bundledDir.toString(), dfuName)));
+        }
+
+        List<String> pathDirs = splitPathEnv(pathEnv, win);
+        for (String dir : pathDirs) {
+            raw.add(Path.of(joinPath(win, dir, dfuName)));
+        }
+        for (String dir : pathDirs) {
+            raw.add(Path.of(joinPath(win, dir, stmName)));
+        }
+
+        if (win) {
+            for (String root : windowsRoots(env)) {
+                raw.add(Path.of(joinPath(true, root,
+                        "STMicroelectronics", "STM32Cube", "STM32CubeProgrammer", "bin", stmName)));
+            }
+        } else if (mac) {
+            raw.add(Path.of("/opt/homebrew/bin/dfu-util"));
+            raw.add(Path.of("/usr/local/bin/dfu-util"));
+            raw.add(Path.of("/Applications/STMicroelectronics/STM32Cube/STM32CubeProgrammer/STM32CubeProgrammer.app/Contents/MacOs/bin/STM32_Programmer_CLI"));
+            raw.add(Path.of("/Applications/STMicroelectronics/STM32Cube/STM32CubeProgrammer/STM32CubeProgrammer.app/Contents/Resources/bin/STM32_Programmer_CLI"));
+        } else {
+            raw.add(Path.of("/usr/bin/dfu-util"));
+            raw.add(Path.of("/usr/local/bin/dfu-util"));
+            if (userHome != null && !userHome.isBlank()) {
+                raw.add(Path.of(joinPath(false, userHome.trim(),
+                        "STMicroelectronics", "STM32Cube", "STM32CubeProgrammer", "bin", "STM32_Programmer_CLI")));
+            }
+            raw.add(Path.of("/usr/local/STMicroelectronics/STM32Cube/STM32CubeProgrammer/bin/STM32_Programmer_CLI"));
+            raw.add(Path.of("/opt/st/stm32cubeprogrammer/bin/STM32_Programmer_CLI"));
+        }
+
+        List<String> result = new ArrayList<>();
+        Set<String> seen = new LinkedHashSet<>();
+        for (Path p : raw) {
+            Path norm = p.normalize();
+            String str = norm.toString();
+            String key = win ? str.toLowerCase(Locale.ROOT) : str;
+            if (seen.contains(key)) continue;
+            if (isExecutable.test(norm)) {
+                seen.add(key);
+                result.add(str);
             }
         }
-        List<String> candidates = win
-                ? List.of(
-                        "C:\\Program Files\\STMicroelectronics\\STM32Cube\\STM32CubeProgrammer\\bin\\STM32_Programmer_CLI.exe",
-                        "C:\\Program Files (x86)\\STMicroelectronics\\STM32Cube\\STM32CubeProgrammer\\bin\\STM32_Programmer_CLI.exe")
-                : List.of(
-                        "/opt/homebrew/bin/dfu-util",
-                        "/usr/local/bin/dfu-util",
-                        "/usr/bin/dfu-util",
-                        "/Applications/STMicroelectronics/STM32Cube/STM32CubeProgrammer/STM32CubeProgrammer.app/Contents/MacOs/bin/STM32_Programmer_CLI");
-        for (String c : candidates) {
-            if (Files.isExecutable(Path.of(c))) return c;
+        return List.copyOf(result);
+    }
+
+    private static List<String> splitPathEnv(String pathEnv, boolean win) {
+        if (pathEnv == null || pathEnv.isBlank()) return List.of();
+        String sep = win ? ";" : ":";
+        List<String> dirs = new ArrayList<>();
+        for (String entry : pathEnv.split(Pattern.quote(sep))) {
+            String d = entry.trim();
+            if (win && d.length() >= 2 && d.startsWith("\"") && d.endsWith("\"")) {
+                d = d.substring(1, d.length() - 1).trim();
+            }
+            if (!d.isEmpty()) dirs.add(d);
+        }
+        return dirs;
+    }
+
+    private static List<String> windowsRoots(Map<String, String> env) {
+        if (env == null || env.isEmpty()) return List.of();
+        List<String> roots = new ArrayList<>();
+        String pf = envGetIgnoreCase(env, "ProgramFiles");
+        if (pf != null && !pf.isBlank()) roots.add(pf.trim());
+        String pf86 = envGetIgnoreCase(env, "ProgramFiles(x86)");
+        if (pf86 != null && !pf86.isBlank()) roots.add(pf86.trim());
+        String local = envGetIgnoreCase(env, "LOCALAPPDATA");
+        if (local != null && !local.isBlank()) roots.add(joinPath(true, local.trim(), "Programs"));
+        return roots;
+    }
+
+    private static String envGetIgnoreCase(Map<String, String> env, String key) {
+        String exact = env.get(key);
+        if (exact != null) return exact;
+        for (Map.Entry<String, String> e : env.entrySet()) {
+            if (e.getKey() != null && e.getKey().equalsIgnoreCase(key)) return e.getValue();
         }
         return null;
     }
 
+    private static String joinPath(boolean win, String base, String... parts) {
+        String sep = base.startsWith("/") ? "/" : (win ? "\\" : "/");
+        StringBuilder sb = new StringBuilder(base);
+        while (sb.length() > 1 && (sb.charAt(sb.length() - 1) == '/' || sb.charAt(sb.length() - 1) == '\\')) {
+            sb.setLength(sb.length() - 1);
+        }
+        for (String part : parts) {
+            if (!sb.isEmpty() && sb.charAt(sb.length() - 1) != '/' && sb.charAt(sb.length() - 1) != '\\') {
+                sb.append(sep);
+            }
+            sb.append(part);
+        }
+        return sb.toString();
+    }
+
+    private static void findWindowsStmCli(Path stDir, java.util.function.Consumer<Path> onMatch) {
+        try {
+            Files.walkFileTree(stDir, EnumSet.noneOf(FileVisitOption.class), 5, new SimpleFileVisitor<>() {
+                @Override
+                public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
+                    Path name = file.getFileName();
+                    if (name != null && name.toString().equalsIgnoreCase("STM32_Programmer_CLI.exe")
+                            && Files.isRegularFile(file) && Files.isExecutable(file)) {
+                        onMatch.accept(file.normalize());
+                    }
+                    return FileVisitResult.CONTINUE;
+                }
+
+                @Override
+                public FileVisitResult visitFileFailed(Path file, IOException exc) {
+                    return FileVisitResult.CONTINUE;
+                }
+            });
+        } catch (IOException | SecurityException ignored) {}
+    }
+
+    /** First detected DFU tool, or null. */
+    public static String detectTool() {
+        List<String> tools = detectTools();
+        return tools.isEmpty() ? null : tools.get(0);
+    }
+
     public static String installHint() {
-        return "Install dfu-util (macOS: brew install dfu-util, Linux: sudo apt install dfu-util)\n"
-                + "or STM32CubeProgrammer (Windows).";
+        return "The bundled DFU tool is missing. Reinstalling MaraFlow restores it; "
+                + "dfu-util or STM32CubeProgrammer installed separately also work.";
+    }
+
+    public static String linuxUdevHint() {
+        return "Linux USB permissions prevent opening the STM32 bootloader (" + DFU_VID_PID + ").\n"
+                + "Create /etc/udev/rules.d/50-stm32-dfu.rules with this line:\n"
+                + "SUBSYSTEM==\"usb\", ATTR{idVendor}==\"0483\", ATTR{idProduct}==\"df11\", MODE=\"0666\", TAG+=\"uaccess\"\n"
+                + "Then run: sudo udevadm control --reload-rules\n"
+                + "Unplug and replug the USB cable, then click Flash again.";
     }
 
     public static List<String> listCommand(String tool) {
@@ -82,8 +265,38 @@ public final class Dfu {
         return listOutput.toLowerCase(Locale.ROOT).contains("[" + DFU_VID_PID + "]");
     }
 
+    /** Interprets a tool's listing output as attached, permission-denied (Linux dfu-util), or absent. */
+    public static Status listingStatus(String tool, String listOutput) {
+        if (listOutput == null) return Status.ABSENT;
+        if (deviceListed(tool, listOutput)) return Status.ATTACHED;
+        if (!isStm32Cli(tool)) {
+            String lower = listOutput.toLowerCase(Locale.ROOT);
+            if (lower.contains(DFU_VID_PID)
+                    && (lower.contains("cannot open dfu device") || lower.contains("libusb_error_access"))) {
+                return Status.NO_PERMISSION;
+            }
+        }
+        return Status.ABSENT;
+    }
+
+    /** Probes candidate tools in order and returns the first one that sees the device, or NO_PERMISSION/ABSENT. */
+    public static Probe probe(List<String> tools) {
+        if (tools == null || tools.isEmpty()) return Probe.ABSENT;
+        String noPermTool = null;
+        for (String tool : tools) {
+            Status status = listingStatus(tool, runListing(tool));
+            if (status == Status.ATTACHED) return new Probe(Status.ATTACHED, tool);
+            if (status == Status.NO_PERMISSION && noPermTool == null) noPermTool = tool;
+        }
+        return noPermTool != null ? new Probe(Status.NO_PERMISSION, noPermTool) : Probe.ABSENT;
+    }
+
     /** Runs the tool's listing (a few seconds at most) and reports whether the DFU device is attached. */
     public static boolean deviceAttached(String tool) {
+        return listingStatus(tool, runListing(tool)) == Status.ATTACHED;
+    }
+
+    private static String runListing(String tool) {
         try {
             Process p = new ProcessBuilder(listCommand(tool)).redirectErrorStream(true).start();
             byte[][] holder = new byte[1][];
@@ -95,16 +308,16 @@ public final class Dfu {
             if (!p.waitFor(10, TimeUnit.SECONDS)) {
                 p.destroyForcibly();
                 reader.join(500);
-                return false;
+                return "";
             }
             reader.join(500);
             byte[] out = holder[0] != null ? holder[0] : new byte[0];
-            return deviceListed(tool, new String(out, StandardCharsets.UTF_8));
+            return new String(out, StandardCharsets.UTF_8);
         } catch (IOException e) {
-            return false;
+            return "";
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            return false;
+            return "";
         }
     }
 

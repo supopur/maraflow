@@ -87,9 +87,24 @@ Section "Desktop Shortcut" SecDesktop
   CreateShortCut "$DESKTOP\${APP_NAME}.lnk" "$INSTDIR\${APP_NAME}.exe" "" "$INSTDIR\${APP_NAME}.exe" 0
 SectionEnd
 
+Section "USB driver for firmware updates" SecDfuDriver
+  InitPluginsDir
+  SetOutPath "$PLUGINSDIR"
+  File "..\dfu-util\windows\qmk_driver_installer.exe"
+  File "..\dfu-util\windows\drivers.txt"
+  DetailPrint "Installing USB driver for STM32 firmware updates..."
+  nsExec::ExecToLog '"$PLUGINSDIR\qmk_driver_installer.exe" --all "$PLUGINSDIR\drivers.txt"'
+  Pop $0
+  DetailPrint "USB driver installer exited with code $0."
+  ${If} $0 == 0
+    WriteRegDWORD HKLM "Software\${VENDOR}\${APP_NAME}" "DfuDriver" 1
+  ${EndIf}
+SectionEnd
+
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
   !insertmacro MUI_DESCRIPTION_TEXT ${SecCore} "Install ${APP_NAME} application and minimal embedded runtime."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecDesktop} "Create a shortcut on the Desktop."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecDfuDriver} "Install the WinUSB driver needed to update PLC firmware over USB."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 Function .onInit
@@ -101,6 +116,12 @@ Function .onInit
     ; an update keeps the user's choice: the desktop shortcut is only renewed if it is there
     ${IfNot} ${FileExists} "$DESKTOP\${APP_NAME}.lnk"
       !insertmacro UnselectSection ${SecDesktop}
+    ${EndIf}
+    ClearErrors
+    ReadRegDWORD $R1 HKLM "Software\${VENDOR}\${APP_NAME}" "DfuDriver"
+    ${IfNot} ${Errors}
+    ${AndIf} $R1 == 1
+      !insertmacro UnselectSection ${SecDfuDriver}
     ${EndIf}
   ${EndIf}
 FunctionEnd

@@ -76,6 +76,13 @@ New-Item -ItemType Directory -Force -Path $DistDir | Out-Null
   --dest $DistDir
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+$DfuSrcDir = Join-Path $ScriptDir "packaging\dfu-util"
+$DfuDstDir = Join-Path $AppOutDir "app\dfu-util"
+New-Item -ItemType Directory -Force -Path $DfuDstDir | Out-Null
+Copy-Item (Join-Path $DfuSrcDir "windows\dfu-util.exe") $DfuDstDir
+Copy-Item (Join-Path $DfuSrcDir "SOURCES.md") $DfuDstDir
+Copy-Item -Recurse (Join-Path $DfuSrcDir "licenses") $DfuDstDir
+
 if (-not $SkipInstaller) {
     $MakensisCmd = Get-Command makensis -ErrorAction SilentlyContinue
     if (-not $MakensisCmd) {

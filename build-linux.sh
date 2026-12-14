@@ -100,6 +100,18 @@ jpackage \
   --icon "$ICON_PATH" \
   --dest "$JPACKAGE_OUT"
 
+DFU_SRC_DIR="$SCRIPT_DIR/packaging/dfu-util"
+if [[ "$ARCH" == "x86_64" ]]; then
+    DFU_DST_DIR="$JPACKAGE_OUT/$APP_NAME/lib/app/dfu-util"
+    mkdir -p "$DFU_DST_DIR"
+    cp "$DFU_SRC_DIR/linux-x86_64/dfu-util" "$DFU_DST_DIR/dfu-util"
+    chmod +x "$DFU_DST_DIR/dfu-util"
+    cp "$DFU_SRC_DIR/SOURCES.md" "$DFU_DST_DIR/"
+    cp -R "$DFU_SRC_DIR/licenses" "$DFU_DST_DIR/"
+else
+    echo "Warning: no bundled dfu-util for architecture $ARCH; the AppImage will rely on a user-installed dfu-util." >&2
+fi
+
 echo "==> 4/5: Assembling ${APP_NAME}.AppDir..."
 rm -rf "$APPDIR"
 mkdir -p "$APPDIR/usr"

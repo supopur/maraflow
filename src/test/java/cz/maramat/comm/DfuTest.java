@@ -7,6 +7,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -125,5 +128,120 @@ class DfuTest {
         Path tiny = dir.resolve("tiny.bin");
         Files.write(tiny, new byte[]{1, 2});
         assertTrue(Dfu.rawImageProblem(tiny).contains("too small"));
+    }
+
+    @Test
+    void candidateToolsWindowsOrderingDedupeAndMissingSkipped() {
+        Path bundledDir = Path.of("C:\\Program Files\\MaraFlow\\app\\dfu-util");
+        String bundledDfu = "C:\\Program Files\\MaraFlow\\app\\dfu-util\\dfu-util.exe";
+        String pathStm = "C:\\ST\\STM32_Programmer_CLI.exe";
+        String pathDfu = "C:\\tools\\dfu-util.exe";
+        String pfStm = "C:\\Program Files\\STMicroelectronics\\STM32Cube\\STM32CubeProgrammer\\bin\\STM32_Programmer_CLI.exe";
+        String pf86Stm = "C:\\Program Files (x86)\\STMicroelectronics\\STM32Cube\\STM32CubeProgrammer\\bin\\STM32_Programmer_CLI.exe";
+        String localStm = "C:\\Users\\alice\\AppData\\Local\\Programs\\STMicroelectronics\\STM32Cube\\STM32CubeProgrammer\\bin\\STM32_Programmer_CLI.exe";
+
+        // pathStm comes first in PATH, and pfStm is duplicated in PATH with different case
+        String pathEnv = "\"C:\\ST\";C:\\tools;c:\\program files\\STMicroelectronics\\STM32Cube\\STM32CubeProgrammer\\bin";
+        Map<String, String> env = Map.of(
+                "ProgramFiles", "C:\\Program Files",
+                "ProgramFiles(x86)", "C:\\Program Files (x86)",
+                "LOCALAPPDATA", "C:\\Users\\alice\\AppData\\Local");
+
+        Set<String> presentLower = Set.of(bundledDfu, pathDfu, pathStm, pfStm, localStm).stream()
+                .map(s -> s.toLowerCase(java.util.Locale.ROOT))
+                .collect(Collectors.toSet());
+
+        List<String> tools = Dfu.candidateTools(
+                "Windows 11", pathEnv, "C:\\Users\\alice", env, bundledDir,
+                p -> presentLower.contains(p.toString().toLowerCase(java.util.Locale.ROOT)));
+
+        assertEquals(List.of(
+                bundledDfu,
+                pathDfu,
+                pathStm,
+                "c:\\program files\\STMicroelectronics\\STM32Cube\\STM32CubeProgrammer\\bin\\STM32_Programmer_CLI.exe",
+                localStm), tools);
+        assertFalse(tools.contains(pf86Stm));
+    }
+
+    @Test
+    void candidateToolsMacOsOrderingAndDedupe(@TempDir Path dir) {
+        Path bundledDir = dir.resolve("dfu-util");
+        Path bundled = bundledDir.resolve("dfu-util");
+        Path homebrew = Path.of("/opt/homebrew/bin/dfu-util");
+        Path usrLocal = Path.of("/usr/local/bin/dfu-util");
+        Path macOsCli = Path.of("/Applications/STMicroelectronics/STM32Cube/STM32CubeProgrammer/STM32CubeProgrammer.app/Contents/MacOs/bin/STM32_Programmer_CLI");
+        Path resourcesCli = Path.of("/Applications/STMicroelectronics/STM32Cube/STM32CubeProgrammer/STM32CubeProgrammer.app/Contents/Resources/bin/STM32_Programmer_CLI");
+
+        Set<Path> present = Set.of(bundled, homebrew, resourcesCli);
+        // /opt/homebrew/bin is on PATH and also a known path -> deduplicated
+        List<String> tools = Dfu.candidateTools(
+                "Mac OS X", "/opt/homebrew/bin:/usr/bin", "/Users/alice", Map.of(), bundledDir, present::contains);
+
+        assertEquals(List.of(bundled.toString(), homebrew.toString(), resourcesCli.toString()), tools);
+        assertFalse(tools.contains(usrLocal.toString()));
+        assertFalse(tools.contains(macOsCli.toString()));
+    }
+
+    @Test
+    void candidateToolsLinuxUserHomeAndKnownPaths(@TempDir Path dir) {
+        Path bundledDir = dir.resolve("dfu-util");
+        Path bundled = bundledDir.resolve("dfu-util");
+        Path usrBin = Path.of("/usr/bin/dfu-util");
+        Path homeCli = Path.of("/home/alice/STMicroelectronics/STM32Cube/STM32CubeProgrammer/bin/STM32_Programmer_CLI");
+        Path optCli = Path.of("/opt/st/stm32cubeprogrammer/bin/STM32_Programmer_CLI");
+
+        Set<Path> present = Set.of(bundled, usrBin, homeCli, optCli);
+        List<String> tools = Dfu.candidateTools(
+                "Linux", "/usr/local/bin", "/home/alice", Map.of(), bundledDir, present::contains);
+
+        assertEquals(List.of(bundled.toString(), usrBin.toString(), homeCli.toString(), optCli.toString()), tools);
+
+        // Without bundledDir (dev run), bundled tool is omitted
+        List<String> devTools = Dfu.candidateTools(
+                "Linux", "", "/home/alice", Map.of(), null, present::contains);
+        assertEquals(List.of(usrBin.toString(), homeCli.toString(), optCli.toString()), devTools);
+    }
+
+    @Test
+    void listingStatusDistinguishesAttachedPermissionDeniedAndAbsent() {
+        String attached = "dfu-util 0.11\nFound DFU: [0483:df11] ver=2200, devnum=7, cfg=1, intf=0, alt=0\n";
+        assertEquals(Dfu.Status.ATTACHED, Dfu.listingStatus(DFU_UTIL, attached));
+
+        assertEquals(Dfu.Status.ABSENT, Dfu.listingStatus(DFU_UTIL, "dfu-util 0.11\n"));
+        assertEquals(Dfu.Status.ABSENT, Dfu.listingStatus(DFU_UTIL, "Found DFU: [1209:abcd] ver=0100\n"));
+        assertEquals(Dfu.Status.ABSENT, Dfu.listingStatus(DFU_UTIL, null));
+
+        String noPerm = "dfu-util 0.11\ndfu-util: Cannot open DFU device 0483:df11 found on devnum 4 (LIBUSB_ERROR_ACCESS)\n";
+        assertEquals(Dfu.Status.NO_PERMISSION, Dfu.listingStatus(DFU_UTIL, noPerm));
+        assertEquals(Dfu.Status.NO_PERMISSION,
+                Dfu.listingStatus(DFU_UTIL, "Cannot open DFU device 0483:df11"));
+        assertEquals(Dfu.Status.NO_PERMISSION,
+                Dfu.listingStatus(DFU_UTIL, "LIBUSB_ERROR_ACCESS opening 0483:DF11"));
+        assertEquals(Dfu.Status.ABSENT,
+                Dfu.listingStatus(DFU_UTIL, "Cannot open DFU device 1209:abcd (LIBUSB_ERROR_ACCESS)"));
+
+        assertEquals(Dfu.Status.ATTACHED, Dfu.listingStatus(STM_CLI,
+                "===== DFU Interface   =====\nTotal number of available STM32 device in DFU mode: 1\n  Device Index           : USB1\n"));
+        assertEquals(Dfu.Status.ABSENT, Dfu.listingStatus(STM_CLI,
+                "===== DFU Interface   =====\nNo STM32 device in DFU mode connected\n"));
+        assertEquals(Dfu.Status.ABSENT, Dfu.listingStatus(STM_CLI, null));
+    }
+
+    @Test
+    void hintsContainExpectedGuidanceWithoutEmDashes() {
+        String install = Dfu.installHint();
+        assertTrue(install.contains("Reinstalling MaraFlow"));
+        assertTrue(install.contains("dfu-util"));
+        assertTrue(install.contains("STM32CubeProgrammer"));
+        assertFalse(install.contains("\u2014"));
+
+        String udev = Dfu.linuxUdevHint();
+        assertTrue(udev.contains("/etc/udev/rules.d/50-stm32-dfu.rules"));
+        assertTrue(udev.contains("SUBSYSTEM==\"usb\", ATTR{idVendor}==\"0483\", ATTR{idProduct}==\"df11\", MODE=\"0666\", TAG+=\"uaccess\""));
+        assertTrue(udev.contains("sudo udevadm control --reload-rules"));
+        assertFalse(udev.contains("\u2014"));
+
+        assertEquals(Dfu.Probe.ABSENT, Dfu.probe(List.of()));
     }
 }
