@@ -152,12 +152,19 @@ public class CommunicationDialog extends JDialog {
         return 0;
     }
 
+    public static String getConfiguredProfileKey() {
+        String method = AppSettings.get().getDefaultCommMethod();
+        if ("RS485 (Serial)".equals(method)) return "rs485";
+        if ("Ethernet (TCP)".equals(method)) return "tcp";
+        return "usb";
+    }
+
     public static String getConfiguredPassword() {
-        AppSettings s = AppSettings.get();
-        String method = s.getDefaultCommMethod();
-        if ("RS485 (Serial)".equals(method)) return s.loadCommPassword("rs485", "admin");
-        if ("Ethernet (TCP)".equals(method)) return s.loadCommPassword("tcp", "admin");
-        return s.loadCommPassword("usb", "admin");
+        return AppSettings.get().loadCommPassword(getConfiguredProfileKey(), "admin");
+    }
+
+    public static void setConfiguredPassword(String password) {
+        AppSettings.get().saveCommPassword(getConfiguredProfileKey(), password == null ? "" : password);
     }
 
     private void executeConfigured(java.awt.Component parentForDialogs) {
@@ -190,21 +197,23 @@ public class CommunicationDialog extends JDialog {
             @Override
             protected Boolean doInBackground() throws Exception {
                 client.connect();
+                var info = client.getInfo();
                 client.authenticate(password);
                 if (mode == Mode.SYNC_RTC) {
                     long epochSec = java.time.Instant.now().getEpochSecond();
                     client.setRtcUnixSec(epochSec);
                     client.close();
                 } else if (mode == Mode.UNIT_CONFIG) {
-                    var info = client.getInfo();
                     checkAndPromptRtcDrift(client, waitDlg);
                     FirmwareCheck.checkOnConnect(info, waitDlg);
                     client.readUnitConfig(project.getUnitConfig());
+                    if (info.supportsUnitConfigExt()) {
+                        client.readUnitConfigExt(project.getUnitConfig().getExt());
+                    }
                     try { client.readModbusMap(project.getUnitConfig()); } catch (Exception ignored) {}
                     readMqttQuietly(client);
                     connectedClient = client;
                 } else {
-                    var info = client.getInfo();
                     checkAndPromptRtcDrift(client, waitDlg);
                     FirmwareCheck.checkOnConnect(info, waitDlg);
                     MflwEmitter.EmittedProgram prog = BytecodeCompiler.compileProgram(project);
@@ -453,21 +462,23 @@ public class CommunicationDialog extends JDialog {
 
         try {
             client.connect();
+            var info = client.getInfo();
             client.authenticate(password);
             if (mode == Mode.SYNC_RTC) {
                 long epochSec = java.time.Instant.now().getEpochSecond();
                 client.setRtcUnixSec(epochSec);
                 client.close();
             } else if (mode == Mode.UNIT_CONFIG) {
-                var info = client.getInfo();
                 checkAndPromptRtcDrift(client, this);
                 FirmwareCheck.checkOnConnect(info, this);
                 client.readUnitConfig(project.getUnitConfig());
+                if (info.supportsUnitConfigExt()) {
+                    client.readUnitConfigExt(project.getUnitConfig().getExt());
+                }
                 try { client.readModbusMap(project.getUnitConfig()); } catch (Exception ignored) {}
                 readMqttQuietly(client);
                 this.connectedClient = client;
             } else {
-                var info = client.getInfo();
                 checkAndPromptRtcDrift(client, this);
                 FirmwareCheck.checkOnConnect(info, this);
                 this.compiledProgram = BytecodeCompiler.compileProgram(project);
@@ -632,9 +643,9 @@ public class CommunicationDialog extends JDialog {
             @Override
             protected Void doInBackground() throws Exception {
                 client.connect();
+                var info = client.getInfo();
                 client.authenticate(password);
                 SwingUtilities.invokeLater(() -> statusLbl.setText("Uploading bytecode (" + image.length + " B)..."));
-                var info = client.getInfo();
                 checkAndPromptRtcDrift(client, progressDlg);
                 FirmwareCheck.checkOnConnect(info, progressDlg);
                 client.uploadImage(image, true, pct -> {
