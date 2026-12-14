@@ -30,7 +30,7 @@ Declares output variables (exposed as output pins when the ST page is used as a 
 
 ## VAR_TEMP
 
-Declares temporary variables scoped to the page. Terminated by `END_VAR`.
+Declares temporary variables scoped to the page. Terminated by `END_VAR`. Note: the IDE simulator resets `VAR_TEMP` to its initial value on every scan, whereas the PLC compiler initializes it once at download (like `VAR`).
 
 ## IF
 

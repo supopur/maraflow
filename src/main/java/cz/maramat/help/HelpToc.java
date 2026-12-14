@@ -119,8 +119,8 @@ public final class HelpToc {
             Map<String, TocNode> categoryNodes = new LinkedHashMap<>();
             for (BlockDefinition def : BlockCatalog.getAllDefinitions().values()) {
                 String catPath = def.getCategoryPath();
-                if (catPath != null && catPath.startsWith("Macros")) {
-                    continue; // Project-local macros are not static catalog blocks
+                if (catPath != null && (catPath.startsWith("Macro") || catPath.equals("Ladder") || def.getId().startsWith("Ladder."))) {
+                    continue; // Project-local macros and LD palette placeholders are not static FBD catalog blocks
                 }
                 TocNode parent = sectionNode;
                 if (catPath != null && !catPath.isBlank()) {
