@@ -67,6 +67,10 @@ public class PlcConfigDialog extends JDialog {
     private JComboBox<UnitConfig.Rs485Mode> rs485ModeCombo;
     private JComboBox<Integer> rs485BaudCombo;
     private JPasswordField accessPassField;
+    private JCheckBox accessClearPassCheck;
+    private JTable rulesTable;
+    private JTable modbusTable;
+    private JTable mqttTable;
 
     // E-Stop fields
     private JCheckBox eStopEnabledCheck;
@@ -282,13 +286,19 @@ public class PlcConfigDialog extends JDialog {
         bootModeCombo.setSelectedItem(ucfg.getBootMode());
         safeOutputsCheck = new JCheckBox("Force Outputs to Safe State on STOP / Fault", ucfg.isSafeOutputsOnStop());
         watchdogCheck = new JCheckBox("Enable Hardware Watchdog", ucfg.isWatchdogEnabled());
-        accessPassField = new JPasswordField(ucfg.getAccessPassword(), 14);
+        accessPassField = new JPasswordField(14);
+        accessPassField.putClientProperty("JTextField.placeholderText", "Leave blank to keep current");
+        accessPassField.setToolTipText("Leave blank to keep the PLC's current password. Up to 10 UTF-8 bytes.");
+        accessClearPassCheck = new JCheckBox("Clear password (disable auth)");
 
         addRow(ioPanel, g3, 0, "RUN Output:", runOutCombo);
         addRow(ioPanel, g3, 1, "FAULT Output:", faultOutCombo);
         addRow(ioPanel, g3, 2, "E-STOP Output:", estopOutCombo);
         addRow(ioPanel, g3, 3, "Power-On Boot Mode:", bootModeCombo);
-        addRow(ioPanel, g3, 4, "Access Password:", accessPassField);
+        JPanel pwRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+        pwRow.add(accessPassField);
+        pwRow.add(accessClearPassCheck);
+        addRow(ioPanel, g3, 4, "Access Password:", pwRow);
 
         g3.gridx = 0;
         g3.gridy = 5;
@@ -369,7 +379,8 @@ public class PlcConfigDialog extends JDialog {
         tablePanel.setBorder(BorderFactory.createTitledBorder("E-Stop Input Channels"));
 
         rulesTableModel = new EStopRulesTableModel();
-        JTable rulesTable = new JTable(rulesTableModel);
+        rulesTable = new JTable(rulesTableModel);
+        rulesTable.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
         rulesTable.setRowHeight(AppFonts.scaled(22));
         rulesTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
 
@@ -486,7 +497,19 @@ public class PlcConfigDialog extends JDialog {
         if (selBaud instanceof Integer b) {
             ucfg.setRs485BaudRate(b);
         }
-        ucfg.setAccessPassword(new String(accessPassField.getPassword()));
+        String typedAccessPw = new String(accessPassField.getPassword());
+        if (!typedAccessPw.isEmpty()) {
+            ucfg.setAccessPassword(typedAccessPw);
+            ucfg.setPasswordChangeRequested(true);
+            ucfg.setClearPasswordRequested(false);
+        } else if (accessClearPassCheck.isSelected()) {
+            ucfg.setAccessPassword("");
+            ucfg.setPasswordChangeRequested(true);
+            ucfg.setClearPasswordRequested(true);
+        } else {
+            ucfg.setPasswordChangeRequested(false);
+            ucfg.setClearPasswordRequested(false);
+        }
 
         EStopConfig cfg = project.getEStopConfig();
         cfg.setEnabled(eStopEnabledCheck.isSelected());
@@ -527,7 +550,16 @@ public class PlcConfigDialog extends JDialog {
         project.setDirty(true);
     }
 
+    private static void stopTableEditing(JTable t) {
+        if (t != null && t.isEditing() && t.getCellEditor() != null) {
+            t.getCellEditor().stopCellEditing();
+        }
+    }
+
     private void applyAndClose() {
+        stopTableEditing(rulesTable);
+        stopTableEditing(modbusTable);
+        stopTableEditing(mqttTable);
         applyChangesToProject();
         if (connectedClient != null) {
             try {
@@ -542,9 +574,8 @@ public class PlcConfigDialog extends JDialog {
                         JOptionPane.ERROR_MESSAGE
                 );
                 return;
-            } finally {
-                closeClientQuietly();
             }
+            closeClientQuietly();
         }
         dispose();
     }
@@ -674,6 +705,8 @@ public class PlcConfigDialog extends JDialog {
 
         modbusMapTableModel = new ModbusMapTableModel();
         JTable table = new JTable(modbusMapTableModel);
+        this.modbusTable = table;
+        table.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
         table.setRowHeight(AppFonts.scaled(22));
         table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
 
@@ -899,6 +932,8 @@ public class PlcConfigDialog extends JDialog {
                 "Publish Map (up to " + MqttConfig.MAX_ENTRIES + " values, topic = <base>/<unit name>/<topic name>)"));
         mqttMapTableModel = new MqttMapTableModel();
         JTable table = new JTable(mqttMapTableModel);
+        this.mqttTable = table;
+        table.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
         table.setRowHeight(AppFonts.scaled(22));
         table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         JComboBox<String> targetCombo = new JComboBox<>(buildTargetChoices());
@@ -1087,19 +1122,23 @@ public class PlcConfigDialog extends JDialog {
         refreshBtn.addActionListener(e -> refreshDiag.run());
         JButton stopBtn = new JButton("Stop VM");
         stopBtn.addActionListener(e -> {
-            try { connectedClient.controlVm(MaraProtClient.CTRL_STOP); refreshDiag.run(); } catch (Exception ignored) {}
+            try { connectedClient.controlVm(MaraProtClient.CTRL_STOP); refreshDiag.run(); }
+            catch (Exception ex) { JOptionPane.showMessageDialog(this, "Stop VM failed: " + ex.getMessage(), "PLC Error", JOptionPane.ERROR_MESSAGE); }
         });
         JButton clrFaultBtn = new JButton("Clear Fault");
         clrFaultBtn.addActionListener(e -> {
-            try { connectedClient.controlVm(MaraProtClient.CTRL_CLEAR_FAULT); refreshDiag.run(); } catch (Exception ignored) {}
+            try { connectedClient.controlVm(MaraProtClient.CTRL_CLEAR_FAULT); refreshDiag.run(); }
+            catch (Exception ex) { JOptionPane.showMessageDialog(this, "Clear Fault failed: " + ex.getMessage(), "PLC Error", JOptionPane.ERROR_MESSAGE); }
         });
         JButton rstEstopBtn = new JButton("Reset E-Stop");
         rstEstopBtn.addActionListener(e -> {
-            try { connectedClient.controlVm(MaraProtClient.CTRL_ESTOP_RESET); refreshDiag.run(); } catch (Exception ignored) {}
+            try { connectedClient.controlVm(MaraProtClient.CTRL_ESTOP_RESET); refreshDiag.run(); }
+            catch (Exception ex) { JOptionPane.showMessageDialog(this, "Reset E-Stop failed: " + ex.getMessage(), "PLC Error", JOptionPane.ERROR_MESSAGE); }
         });
         JButton syncRtcBtn = new JButton("Sync RTC Now");
         syncRtcBtn.addActionListener(e -> {
-            try { connectedClient.setRtcUnixSec(java.time.Instant.now().getEpochSecond()); refreshDiag.run(); } catch (Exception ignored) {}
+            try { connectedClient.setRtcUnixSec(java.time.Instant.now().getEpochSecond()); refreshDiag.run(); }
+            catch (Exception ex) { JOptionPane.showMessageDialog(this, "Sync RTC failed: " + ex.getMessage(), "PLC Error", JOptionPane.ERROR_MESSAGE); }
         });
         actions.add(refreshBtn);
         actions.add(stopBtn);

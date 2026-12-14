@@ -1014,7 +1014,18 @@ public class MainWindow extends JFrame {
 
         JMenuItem dfuItem = new JMenuItem("Firmware Update...");
         km(dfuItem, "comm.dfu");
-        dfuItem.addActionListener(e -> new cz.maramat.ui.dialogs.DfuFirmwareUpdateDialog(this, plcLogPanel::appendLog).setVisible(true));
+        dfuItem.addActionListener(e -> {
+            // Watch Mode holds the USB port that the flasher needs for the bootloader command
+            if (simEngine.getState() == SimulationEngine.State.WATCH_MODE
+                    && cz.maramat.ui.dialogs.DfuFirmwareUpdateDialog.configuredForUsb()) {
+                stopPlcWatchLoop();
+                simEngine.stopSimulation(project);
+                stEditorPanel.resetVariableTable();
+                editorToolbar.updateSimState(simEngine.getState());
+                plcLogPanel.appendLog("Exited PLC Watch Mode for the firmware update.");
+            }
+            new cz.maramat.ui.dialogs.DfuFirmwareUpdateDialog(this, plcLogPanel::appendLog).setVisible(true);
+        });
         commMenu.add(dfuItem);
         bar.add(commMenu);
 
@@ -2079,6 +2090,13 @@ public class MainWindow extends JFrame {
     }
 
     private void stopPlcWatchLoop() {
+        stopPlcWatchLoop(null);
+    }
+
+    private void stopPlcWatchLoop(MaraProtClient onlyIfClient) {
+        if (onlyIfClient != null && activeWatchClient != onlyIfClient) {
+            return;
+        }
         simEngine.setWatchWriteForwarder(null);
         simEngine.setExternalWatchActive(false);
         Thread t = activeWatchThread;
@@ -2096,7 +2114,13 @@ public class MainWindow extends JFrame {
         if (client == null || program == null) return;
         activeWatchClient = client;
         simEngine.setExternalWatchActive(true);
+        java.util.concurrent.ExecutorService writeExec = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+            Thread wt = new Thread(r, "MaraProt-Write");
+            wt.setDaemon(true);
+            return wt;
+        });
         simEngine.setWatchWriteForwarder((operand, val) -> {
+            if (activeWatchClient != client) return;
             Integer slotId = program.operandToSlot().get(operand);
             if (slotId == null) {
                 for (var e : program.operandToSlot().entrySet()) {
@@ -2108,10 +2132,17 @@ public class MainWindow extends JFrame {
             }
             if (slotId != null) {
                 int targetSlot = slotId;
-                Thread.ofVirtual().name("MaraProt-Write").start(() -> {
+                writeExec.execute(() -> {
+                    if (activeWatchClient != client) return;
                     try {
-                        client.writeSlot(targetSlot, val);
-                    } catch (Exception ignored) {
+                        int applied = client.writeSlot(targetSlot, val);
+                        if (applied == 0) {
+                            javax.swing.SwingUtilities.invokeLater(() ->
+                                    plcLogPanel.appendLog("Watch write ignored by PLC for " + operand));
+                        }
+                    } catch (Exception ex) {
+                        javax.swing.SwingUtilities.invokeLater(() ->
+                                plcLogPanel.appendLog("Watch write failed for " + operand + ": " + ex.getMessage()));
                     }
                 });
             }
@@ -2119,10 +2150,20 @@ public class MainWindow extends JFrame {
         activeWatchThread = Thread.ofVirtual().name("MaraProt-Watch").start(() -> {
             try {
                 int[] slotIds = program.slotToOperand().keySet().stream().mapToInt(Integer::intValue).toArray();
-                int epoch = client.watchSubscribe(slotIds);
-                while (simEngine.getState() == SimulationEngine.State.WATCH_MODE && !Thread.currentThread().isInterrupted()) {
+                if (slotIds.length > 256) {
+                    int totalSlots = slotIds.length;
+                    javax.swing.SwingUtilities.invokeLater(() ->
+                            plcLogPanel.appendLog("Warning: program has " + totalSlots + " watchable slots; PLC watches the first 256."));
+                }
+                client.watchSubscribe(slotIds);
+                int epoch = 0; // 0 forces a full initial snapshot from the PLC
+                while (simEngine.getState() == SimulationEngine.State.WATCH_MODE
+                        && activeWatchClient == client
+                        && !Thread.currentThread().isInterrupted()) {
                     MaraProtClient.WatchUpdate upd = client.watchPoll(epoch);
-                    if (simEngine.getState() != SimulationEngine.State.WATCH_MODE || Thread.currentThread().isInterrupted()) {
+                    if (simEngine.getState() != SimulationEngine.State.WATCH_MODE
+                            || activeWatchClient != client
+                            || Thread.currentThread().isInterrupted()) {
                         break;
                     }
                     epoch = upd.newEpoch();
@@ -2140,13 +2181,15 @@ public class MainWindow extends JFrame {
             } catch (InterruptedException ignored) {
             } catch (Exception ex) {
                 javax.swing.SwingUtilities.invokeLater(() -> {
+                    if (activeWatchClient != client) return;
                     plcLogPanel.appendLog("Watch Mode disconnected: " + ex.getMessage());
                     simEngine.stopSimulation(project);
                     stEditorPanel.resetVariableTable();
                     editorToolbar.updateSimState(simEngine.getState());
                 });
             } finally {
-                stopPlcWatchLoop();
+                writeExec.shutdownNow();
+                stopPlcWatchLoop(client);
             }
         });
     }

@@ -143,6 +143,8 @@ public class UnitConfig {
     private Rs485Mode rs485Mode = Rs485Mode.MARAPROT;
     private int rs485BaudRate = 115200;
     private String accessPassword = "admin";
+    private transient boolean passwordChangeRequested = false;
+    private transient boolean clearPasswordRequested = false;
     private boolean ntpEnabled = false;
     private String ntpServer = "pool.ntp.org";
     private final List<ModbusSlaveEntry> modbusSlaveMap = new ArrayList<>();
@@ -207,6 +209,10 @@ public class UnitConfig {
     public void setAccessPassword(String accessPassword) {
         this.accessPassword = accessPassword == null ? "" : accessPassword;
     }
+    public boolean isPasswordChangeRequested() { return passwordChangeRequested; }
+    public void setPasswordChangeRequested(boolean passwordChangeRequested) { this.passwordChangeRequested = passwordChangeRequested; }
+    public boolean isClearPasswordRequested() { return clearPasswordRequested; }
+    public void setClearPasswordRequested(boolean clearPasswordRequested) { this.clearPasswordRequested = clearPasswordRequested; }
 
     public boolean isNtpEnabled() { return ntpEnabled; }
     public void setNtpEnabled(boolean ntpEnabled) { this.ntpEnabled = ntpEnabled; }

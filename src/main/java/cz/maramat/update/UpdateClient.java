@@ -74,7 +74,7 @@ public final class UpdateClient {
         }
         String override = System.getProperty("maramat.update.url");
         URI url = override != null && !override.isBlank() ? URI.create(override.trim()) : DEFAULT_URL;
-        Path downloads = Path.of(System.getProperty("java.io.tmpdir"), "maramat-updates", appName.toLowerCase(Locale.ROOT));
+        Path downloads = configDir.resolve("downloads").resolve(appName.toLowerCase(Locale.ROOT));
         return new UpdateClient(url, k, configDir.resolve("updates"), downloads, Clock.systemUTC());
     }
 

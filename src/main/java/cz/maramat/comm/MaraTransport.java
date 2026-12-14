@@ -60,6 +60,7 @@ public interface MaraTransport extends Closeable {
             // Assert DTR/RTS so STM32 USB CDC starts forwarding packets cleanly
             port.setDTR();
             port.setRTS();
+            port.flushIOBuffers();
         }
 
         @Override
@@ -148,7 +149,8 @@ public interface MaraTransport extends Closeable {
             socket.setSoTimeout(timeoutMs);
             try {
                 int n = in.read(buf, offset, len);
-                return Math.max(0, n);
+                if (n < 0) throw new java.io.EOFException("TCP connection closed by peer");
+                return n;
             } catch (java.net.SocketTimeoutException e) {
                 return 0;
             }

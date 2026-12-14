@@ -172,27 +172,43 @@ public final class MaraProtClient implements Closeable {
         int maxChunk = Math.max(64, ByteBuffer.wrap(beginResp).order(ByteOrder.LITTLE_ENDIAN).getShort(0) & 0xFFFF);
 
         int offset = 0;
-        while (offset < image.length) {
-            int chunkLen = Math.min(maxChunk, image.length - offset);
-            ByteBuffer chunkReq = ByteBuffer.allocate(4 + chunkLen).order(ByteOrder.LITTLE_ENDIAN);
-            chunkReq.putInt(offset);
-            chunkReq.put(image, offset, chunkLen);
-            transceive(OP_VM_UPLOAD_CHUNK, chunkReq.array(), 3000);
-            offset += chunkLen;
-            if (progressPct != null) {
-                progressPct.accept((int) ((offset * 100L) / image.length));
+        try {
+            while (offset < image.length) {
+                int chunkLen = Math.min(maxChunk, image.length - offset);
+                ByteBuffer chunkReq = ByteBuffer.allocate(4 + chunkLen).order(ByteOrder.LITTLE_ENDIAN);
+                chunkReq.putInt(offset);
+                chunkReq.put(image, offset, chunkLen);
+                byte[] reqArr = chunkReq.array();
+                IOException lastErr = null;
+                for (int attempt = 0; attempt < 3; attempt++) {
+                    try {
+                        transceive(OP_VM_UPLOAD_CHUNK, reqArr, 3000);
+                        lastErr = null;
+                        break;
+                    } catch (IOException ex) {
+                        lastErr = ex;
+                    }
+                }
+                if (lastErr != null) throw lastErr;
+                offset += chunkLen;
+                if (progressPct != null) {
+                    progressPct.accept((int) ((offset * 100L) / image.length));
+                }
             }
+            transceive(OP_VM_UPLOAD_COMMIT, new byte[]{(byte) (autoStart ? 1 : 0)}, 3000);
+        } catch (IOException ex) {
+            throw new IOException(ex.getMessage() + " (the PLC is now STOPPED with no valid program until an upload succeeds)", ex);
         }
-
-        transceive(OP_VM_UPLOAD_COMMIT, new byte[]{(byte) (autoStart ? 1 : 0)}, 3000);
     }
 
     public synchronized int watchSubscribe(int[] slotIds) throws IOException {
+        final int maxTotalSlots = 256; // firmware PROT_MAX_WATCH_SLOTS
         final int maxSlotsPerChunk = 250; // 3 + 250*2 = 503 B <= 520 B PROT_MAX_PAYLOAD_BYTES
+        int total = Math.min(slotIds.length, maxTotalSlots);
         int epoch = 1;
         int offset = 0;
         do {
-            int count = Math.min(maxSlotsPerChunk, slotIds.length - offset);
+            int count = Math.min(maxSlotsPerChunk, total - offset);
             ByteBuffer req = ByteBuffer.allocate(3 + (count * 2)).order(ByteOrder.LITTLE_ENDIAN);
             req.put((byte) (offset == 0 ? 0 : 1));
             req.putShort((short) count);
@@ -202,7 +218,7 @@ public final class MaraProtClient implements Closeable {
             byte[] resp = transceive(OP_WATCH_SUBSCRIBE, req.array(), 1000);
             epoch = ByteBuffer.wrap(resp).order(ByteOrder.LITTLE_ENDIAN).getShort(2) & 0xFFFF;
             offset += count;
-        } while (offset < slotIds.length);
+        } while (offset < total);
         return epoch;
     }
 
@@ -314,12 +330,15 @@ public final class MaraProtClient implements Closeable {
         req[35] = (byte) (cfg.getBootMode() == cz.maramat.model.UnitConfig.BootMode.BOOT_TO_STOP ? 1 : 0);
         req[36] = (byte) (cfg.isSafeOutputsOnStop() ? 1 : 0);
         req[37] = (byte) (cfg.isWatchdogEnabled() ? 1 : 0);
-        String pw = cfg.getAccessPassword();
-        if (pw != null && !pw.isEmpty()) {
-            byte[] pwBytes = pw.getBytes(StandardCharsets.UTF_8);
-            System.arraycopy(pwBytes, 0, req, 38, Math.min(pwBytes.length, 10));
-        } else {
-            req[83] = 0x01; // Explicit clearPassword flag
+        if (cfg.isPasswordChangeRequested()) {
+            String pw = cfg.getAccessPassword();
+            if (pw != null && !pw.isEmpty() && !cfg.isClearPasswordRequested()) {
+                String trunc = cz.maramat.model.MqttConfig.truncateUtf8(pw, 10);
+                byte[] pwBytes = trunc.getBytes(StandardCharsets.UTF_8);
+                System.arraycopy(pwBytes, 0, req, 38, pwBytes.length);
+            } else {
+                req[83] = 0x01; // Explicit clearPassword flag
+            }
         }
         req[48] = (byte) (cfg.getRs485Mode().ordinal() & 0xFF);
         req[49] = (byte) (cfg.getRs485BaudIndex() & 0xFF);
@@ -368,6 +387,9 @@ public final class MaraProtClient implements Closeable {
             if (resolved[2] == 1 && regSlots == null && project != null) {
                 regSlots = cz.maramat.compiler.MflwEmitter.emit(project).operandToSlot();
                 resolved = resolveModbusTarget(e.getTargetRef(), project, regSlots);
+            }
+            if (resolved[0] < 0) {
+                throw new IOException("Unresolved Modbus target: " + e.getTargetRef());
             }
             int off = 1 + i * 8;
             req[off] = (byte) e.getTable().getWireCode();
@@ -481,6 +503,9 @@ public final class MaraProtClient implements Closeable {
                     regSlots = cz.maramat.compiler.MflwEmitter.emit(project).operandToSlot();
                     resolved = resolveModbusTarget(e.getTargetRef(), project, regSlots);
                 }
+                if (resolved[0] < 0) {
+                    throw new IOException("Unresolved MQTT target: " + e.getTargetRef());
+                }
                 int off = 3 + i * MQTT_ENTRY_BYTES;
                 req[off] = (byte) resolved[0];
                 req[off + 1] = (byte) (e.isRetain() ? 1 : 0);
@@ -552,7 +577,7 @@ public final class MaraProtClient implements Closeable {
             };
             return new int[]{kind, idx, 0};
         }
-        return new int[]{5, 0, 0};
+        return new int[]{-1, 0, 0};
     }
 
     private static int parseIdx(String s) {
@@ -586,10 +611,10 @@ public final class MaraProtClient implements Closeable {
         return 0xFF;
     }
 
-    public synchronized void writeSlot(int slotId, double value) throws IOException {
+    public synchronized int writeSlot(int slotId, double value) throws IOException {
         int type = (slotId >>> NativeMaraVm.SLOT_TYPE_SHIFT) & 0x3;
         int valSize = NativeMaraVm.getSlotSize(slotId);
-        if (valSize <= 0) return;
+        if (valSize <= 0) return 0;
         ByteBuffer req = ByteBuffer.allocate(4 + valSize).order(ByteOrder.LITTLE_ENDIAN);
         req.putShort((short) 1);
         req.putShort((short) slotId);
@@ -599,7 +624,11 @@ public final class MaraProtClient implements Closeable {
             case NativeMaraVm.TYPE_LONG -> req.putLong(Math.round(value));
             case NativeMaraVm.TYPE_FLOAT -> req.putFloat((float) value);
         }
-        transceive(OP_SLOT_WRITE_BATCH, req.array(), 1000);
+        byte[] resp = transceive(OP_SLOT_WRITE_BATCH, req.array(), 1000);
+        if (resp.length >= 2) {
+            return (resp[0] & 0xFF) | ((resp[1] & 0xFF) << 8);
+        }
+        return 1;
     }
 
     public static int calcCrc16(byte[] data, int len) {
@@ -665,59 +694,71 @@ public final class MaraProtClient implements Closeable {
         byte[] hdr = new byte[HEADER_BYTES];
         byte[] tmp = new byte[1];
 
-        // 1. Sync on SOF 0x4D 0x50
-        int state = 0;
-        while (state < 2) {
-            if (System.currentTimeMillis() > deadline) throw new IOException("Timeout waiting for MaraProt SOF");
-            int n = transport.read(tmp, 0, 1, 100);
-            if (n == 0) continue;
-            int b = tmp[0] & 0xFF;
-            if (state == 0 && b == MAGIC_0) {
-                hdr[0] = (byte) b;
-                state = 1;
-            } else if (state == 1 && b == MAGIC_1) {
-                hdr[1] = (byte) b;
-                state = 2;
-            } else {
-                state = (b == MAGIC_0) ? 1 : 0;
+        while (true) {
+            // 1. Sync on SOF 0x4D 0x50
+            int state = 0;
+            while (state < 2) {
+                if (System.currentTimeMillis() > deadline) throw new IOException("Timeout waiting for MaraProt SOF");
+                int n = transport.read(tmp, 0, 1, 100);
+                if (n == 0) continue;
+                int b = tmp[0] & 0xFF;
+                if (state == 0 && b == MAGIC_0) {
+                    hdr[0] = (byte) b;
+                    state = 1;
+                } else if (state == 1 && b == MAGIC_1) {
+                    hdr[1] = (byte) b;
+                    state = 2;
+                } else {
+                    state = (b == MAGIC_0) ? 1 : 0;
+                }
             }
+
+            // 2. Read remaining header + payload + CRC16
+            readExact(hdr, 2, HEADER_BYTES - 2, deadline);
+            int rxVerFlags = hdr[2] & 0xFF;
+            int rxStation = hdr[3] & 0xFF;
+            int rxSeq = (hdr[4] & 0xFF) | ((hdr[5] & 0xFF) << 8);
+            int rxOp = hdr[6] & 0xFF;
+            int rxStatus = hdr[7] & 0xFF;
+            int rxLen = (hdr[8] & 0xFF) | ((hdr[9] & 0xFF) << 8);
+            if (rxLen > 1024) throw new IOException("Invalid payload length: " + rxLen);
+
+            byte[] fullFrame = new byte[HEADER_BYTES + rxLen + CRC_BYTES];
+            System.arraycopy(hdr, 0, fullFrame, 0, HEADER_BYTES);
+            readExact(fullFrame, HEADER_BYTES, rxLen + CRC_BYTES, deadline);
+
+            int crcCalc = calcCrc16(fullFrame, HEADER_BYTES + rxLen);
+            int crcRx = (fullFrame[HEADER_BYTES + rxLen] & 0xFF) | ((fullFrame[HEADER_BYTES + rxLen + 1] & 0xFF) << 8);
+            if (crcCalc != crcRx) throw new IOException("CRC mismatch on MaraProt response");
+
+            // Ignore echoes or stale/mismatched responses and keep reading until our reply arrives
+            boolean isResponse = (rxVerFlags & FLAG_RESPONSE) != 0;
+            boolean stationOk = (stationId == 0) || (rxStation == (stationId & 0xFF));
+            if (!isResponse || rxSeq != seqId || rxOp != (opcode & 0xFF) || !stationOk) {
+                continue;
+            }
+
+            if (rxStatus != 0) {
+                String errName = switch (rxStatus) {
+                    case 1 -> "ERR_CRC";
+                    case 2 -> "ERR_OPCODE";
+                    case 3 -> "ERR_PARAM";
+                    case 4 -> "ERR_BUSY";
+                    case 5 -> "ERR_STATE";
+                    case 6 -> "ERR_STORAGE (EEPROM write failed)";
+                    case 7 -> "ERR_AUTH (Authentication failed or required)";
+                    default -> "ERR_UNKNOWN";
+                };
+                throw new IOException("PLC returned MaraProt " + errName + " (status=" + rxStatus + ", op=0x" + Integer.toHexString(opcode) + ")");
+            }
+
+            byte[] respPayload = new byte[rxLen];
+            if (rxLen > 0) System.arraycopy(fullFrame, HEADER_BYTES, respPayload, 0, rxLen);
+            if ((rxVerFlags & FLAG_ENCRYPTED) != 0 && sessionKey != null && rxLen > 0) {
+                cryptPayload(sessionKey, rxSeq, 0x02, respPayload);
+            }
+            return respPayload;
         }
-
-        // 2. Read remaining header + payload + CRC16
-        readExact(hdr, 2, HEADER_BYTES - 2, deadline);
-        int rxStatus = hdr[7] & 0xFF;
-        int rxLen = (hdr[8] & 0xFF) | ((hdr[9] & 0xFF) << 8);
-        if (rxLen > 1024) throw new IOException("Invalid payload length: " + rxLen);
-
-        byte[] fullFrame = new byte[HEADER_BYTES + rxLen + CRC_BYTES];
-        System.arraycopy(hdr, 0, fullFrame, 0, HEADER_BYTES);
-        readExact(fullFrame, HEADER_BYTES, rxLen + CRC_BYTES, deadline);
-
-        int crcCalc = calcCrc16(fullFrame, HEADER_BYTES + rxLen);
-        int crcRx = (fullFrame[HEADER_BYTES + rxLen] & 0xFF) | ((fullFrame[HEADER_BYTES + rxLen + 1] & 0xFF) << 8);
-        if (crcCalc != crcRx) throw new IOException("CRC mismatch on MaraProt response");
-        if (rxStatus != 0) {
-            String errName = switch (rxStatus) {
-                case 1 -> "ERR_CRC";
-                case 2 -> "ERR_OPCODE";
-                case 3 -> "ERR_PARAM";
-                case 4 -> "ERR_BUSY";
-                case 5 -> "ERR_STATE";
-                case 6 -> "ERR_STORAGE (EEPROM write failed)";
-                case 7 -> "ERR_AUTH (Authentication failed or required)";
-                default -> "ERR_UNKNOWN";
-            };
-            throw new IOException("PLC returned MaraProt " + errName + " (status=" + rxStatus + ", op=0x" + Integer.toHexString(opcode) + ")");
-        }
-
-        byte[] respPayload = new byte[rxLen];
-        if (rxLen > 0) System.arraycopy(fullFrame, HEADER_BYTES, respPayload, 0, rxLen);
-        int rxVerFlags = fullFrame[2] & 0xFF;
-        if ((rxVerFlags & FLAG_ENCRYPTED) != 0 && sessionKey != null && rxLen > 0) {
-            int rxSeq = (fullFrame[4] & 0xFF) | ((fullFrame[5] & 0xFF) << 8);
-            cryptPayload(sessionKey, rxSeq, 0x02, respPayload);
-        }
-        return respPayload;
     }
 
     public static byte[] sha256Two(byte[] a, byte[] b) throws IOException {

@@ -12,7 +12,6 @@ import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Frame;
 import java.awt.Window;
-import java.nio.file.Path;
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -25,18 +24,17 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public final class FirmwareCheck {
 
-    /** Thrown out of a connect when the user chose to update: the caller closes the link and opens the flasher. */
+    /**
+     * Thrown out of a connect when the user chose to update: the caller closes the link and opens the
+     * flasher, which downloads the image (with progress) and checks it against the manifest.
+     */
     public static final class UpdateRequested extends Exception {
-        public final Path file;
         public final UpdateManifest.Product product;
-        public final UpdateManifest.Artifact artifact;
         public final String installedVersion;
 
-        UpdateRequested(Path file, UpdateManifest.Product product, UpdateManifest.Artifact artifact, String installedVersion) {
+        UpdateRequested(UpdateManifest.Product product, String installedVersion) {
             super("firmware update requested", null, false, false);
-            this.file = file;
             this.product = product;
-            this.artifact = artifact;
             this.installedVersion = installedVersion;
         }
     }
@@ -92,14 +90,7 @@ public final class FirmwareCheck {
             notNowThisSession.add(key);
             return;
         }
-        UpdateManifest.Artifact a = p.files().get("bin");
-        try {
-            Path file = c.download(a, null);
-            throw new UpdateRequested(file, p, a, have);
-        } catch (java.io.IOException e) {
-            notNowThisSession.add(key);
-            showLater(parent, "The firmware could not be downloaded:\n" + e.getMessage());
-        }
+        throw new UpdateRequested(p, have);
     }
 
     private static int prompt(UpdateManifest.Product p, String have, MaraProtClient.PlcInfo info, Component parent) {
@@ -108,12 +99,12 @@ public final class FirmwareCheck {
             JPanel msg = new JPanel(new BorderLayout(0, 8));
             String name = p.name().isBlank() ? info.modelName() : p.name();
             msg.add(new JLabel("<html>Firmware <b>" + p.version() + "</b> is available for this " + name
-                    + " (it runs " + have + ").<br><br>Updating stops the PLC program and restarts the PLC in USB DFU mode:<br>"
-                    + "the PLC must be connected to this PC with a USB cable. Its program and settings are kept.</html>"),
+                    + " (it runs " + have + ").<br><br>The update is written over USB: the PLC must be connected to this computer<br>"
+                    + "with a USB cable. The PLC program stops for a short while; its program and settings are kept.</html>"),
                     BorderLayout.NORTH);
             if (!p.notes().isBlank()) msg.add(new JLabel("<html><i>" + escape(p.notes()) + "</i></html>"), BorderLayout.CENTER);
-            Object[] options = {"Update Firmware...", "Not Now", "Skip This Version"};
-            JOptionPane pane = new JOptionPane(msg, JOptionPane.INFORMATION_MESSAGE, JOptionPane.DEFAULT_OPTION, null, options, options[1]);
+            Object[] options = {"Update Now", "Not Now", "Skip This Version"};
+            JOptionPane pane = new JOptionPane(msg, JOptionPane.INFORMATION_MESSAGE, JOptionPane.DEFAULT_OPTION, null, options, options[0]);
             Window owner = parent instanceof Window w ? w : SwingUtilities.getWindowAncestor(parent);
             JDialog dlg = pane.createDialog(owner, "PLC Firmware Update Available");
             dlg.setAlwaysOnTop(true);
@@ -125,16 +116,9 @@ public final class FirmwareCheck {
         return result[0];
     }
 
-    /** Opens the USB DFU flasher with the verified image filled in. Call on the EDT after the link is closed. */
+    /** Opens the flasher, which downloads the offered version at once. Call on the EDT after the link is closed. */
     public static void openFlasher(Frame owner, UpdateRequested req) {
-        String note = "Verified firmware " + req.product.version() + " for "
-                + (req.product.name().isBlank() ? "this PLC" : req.product.name())
-                + " (the PLC runs " + req.installedVersion + "); sha256 matches the signed update manifest.";
-        new DfuFirmwareUpdateDialog(owner, null, req.file, req.artifact, note).setVisible(true);
-    }
-
-    private static void showLater(Component parent, String text) {
-        runOnEdt(() -> JOptionPane.showMessageDialog(parent, text, "Firmware Update", JOptionPane.WARNING_MESSAGE));
+        new DfuFirmwareUpdateDialog(owner, null, req.product, req.installedVersion).setVisible(true);
     }
 
     private static void runOnEdt(Runnable r) {

@@ -171,50 +171,99 @@ public class CommunicationDialog extends JDialog {
             return;
         }
 
-        try {
-            client.connect();
-            client.authenticate(password);
-            if (mode == Mode.SYNC_RTC) {
-                long epochSec = java.time.Instant.now().getEpochSecond();
-                client.setRtcUnixSec(epochSec);
-                client.close();
-            } else if (mode == Mode.UNIT_CONFIG) {
-                var info = client.getInfo();
-                checkAndPromptRtcDrift(client, parentForDialogs);
-                FirmwareCheck.checkOnConnect(info, parentForDialogs);
-                client.readUnitConfig(project.getUnitConfig());
-                try { client.readModbusMap(project.getUnitConfig()); } catch (Exception ignored) {}
-                readMqttQuietly(client);
-                this.connectedClient = client;
-            } else {
-                var info = client.getInfo();
-                checkAndPromptRtcDrift(client, parentForDialogs);
-                FirmwareCheck.checkOnConnect(info, parentForDialogs);
-                this.compiledProgram = BytecodeCompiler.compileProgram(project);
-                this.connectedClient = client;
+        java.awt.Window effectiveOwner = cz.maramat.ui.AppFonts.resolveWindowOwner(
+                parentForDialogs != null ? parentForDialogs : (this.isShowing() ? this : getOwner()));
+        JDialog waitDlg = new JDialog(effectiveOwner, "Connecting to PLC", java.awt.Dialog.ModalityType.APPLICATION_MODAL);
+        JPanel wp = new JPanel(new BorderLayout(8, 8));
+        wp.setBorder(BorderFactory.createEmptyBorder(14, 16, 14, 16));
+        wp.add(new JLabel("Connecting to PLC..."), BorderLayout.NORTH);
+        JProgressBar bar = new JProgressBar();
+        bar.setIndeterminate(true);
+        bar.setPreferredSize(new Dimension(280, 18));
+        wp.add(bar, BorderLayout.CENTER);
+        waitDlg.setContentPane(wp);
+        waitDlg.setDefaultCloseOperation(JDialog.DO_NOTHING_ON_CLOSE);
+        waitDlg.pack();
+        waitDlg.setLocationRelativeTo(effectiveOwner);
+
+        SwingWorker<Boolean, Void> worker = new SwingWorker<>() {
+            @Override
+            protected Boolean doInBackground() throws Exception {
+                client.connect();
+                client.authenticate(password);
+                if (mode == Mode.SYNC_RTC) {
+                    long epochSec = java.time.Instant.now().getEpochSecond();
+                    client.setRtcUnixSec(epochSec);
+                    client.close();
+                } else if (mode == Mode.UNIT_CONFIG) {
+                    var info = client.getInfo();
+                    checkAndPromptRtcDrift(client, waitDlg);
+                    FirmwareCheck.checkOnConnect(info, waitDlg);
+                    client.readUnitConfig(project.getUnitConfig());
+                    try { client.readModbusMap(project.getUnitConfig()); } catch (Exception ignored) {}
+                    readMqttQuietly(client);
+                    connectedClient = client;
+                } else {
+                    var info = client.getInfo();
+                    checkAndPromptRtcDrift(client, waitDlg);
+                    FirmwareCheck.checkOnConnect(info, waitDlg);
+                    MflwEmitter.EmittedProgram prog = BytecodeCompiler.compileProgram(project);
+                    byte[] img = prog.image();
+                    int expectedCrc = img.length >= 16
+                            ? java.nio.ByteBuffer.wrap(img).order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt(12)
+                            : 0;
+                    if (info.activeProgCrc32() != expectedCrc) {
+                        int[] ans = {JOptionPane.YES_OPTION};
+                        SwingUtilities.invokeAndWait(() -> ans[0] = JOptionPane.showConfirmDialog(
+                                waitDlg,
+                                "The PLC is running a different program than the open project.\n"
+                                        + "Watch values and writes may target the wrong variables.\n\nContinue anyway?",
+                                "Program Mismatch",
+                                JOptionPane.YES_NO_OPTION,
+                                JOptionPane.WARNING_MESSAGE));
+                        if (ans[0] != JOptionPane.YES_OPTION) {
+                            client.close();
+                            return false;
+                        }
+                    }
+                    compiledProgram = prog;
+                    connectedClient = client;
+                }
+                return true;
             }
-            connectionSucceeded = true;
-        } catch (FirmwareCheck.UpdateRequested req) {
-            try { client.close(); } catch (Exception ignored) {}
-            FirmwareCheck.openFlasher(parentForDialogs instanceof Frame f ? f : null, req);
-        } catch (Exception ex) {
-            try { client.close(); } catch (Exception ignored) {}
-            int choice = JOptionPane.showConfirmDialog(
-                    parentForDialogs,
-                    "MaraProt communication failed:\n" + ex.getMessage() + "\n\nOpen Communication Settings?",
-                    "Communication Error",
-                    JOptionPane.YES_NO_OPTION,
-                    JOptionPane.ERROR_MESSAGE
-            );
-            if (choice == JOptionPane.YES_OPTION) {
-                Frame owner = (parentForDialogs instanceof Frame f) ? f : null;
-                CommunicationDialog cfg = new CommunicationDialog(owner, project, Mode.SETTINGS_ONLY);
-                cfg.setVisible(true);
-                if (cfg.isConnectionSucceeded()) {
-                    executeConfigured(parentForDialogs);
+
+            @Override
+            protected void done() {
+                waitDlg.dispose();
+                try {
+                    connectionSucceeded = Boolean.TRUE.equals(get());
+                } catch (Exception ex) {
+                    try { client.close(); } catch (Exception ignored) {}
+                    Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+                    if (cause instanceof FirmwareCheck.UpdateRequested req) {
+                        FirmwareCheck.openFlasher(parentForDialogs instanceof Frame f ? f : null, req);
+                        return;
+                    }
+                    int choice = JOptionPane.showConfirmDialog(
+                            parentForDialogs,
+                            "MaraProt communication failed:\n" + cause.getMessage() + "\n\nOpen Communication Settings?",
+                            "Communication Error",
+                            JOptionPane.YES_NO_OPTION,
+                            JOptionPane.ERROR_MESSAGE
+                    );
+                    if (choice == JOptionPane.YES_OPTION) {
+                        Frame owner = (parentForDialogs instanceof Frame f) ? f : null;
+                        CommunicationDialog cfg = new CommunicationDialog(owner, project, Mode.SETTINGS_ONLY);
+                        cfg.setVisible(true);
+                        if (cfg.isConnectionSucceeded()) {
+                            executeConfigured(parentForDialogs);
+                        }
+                    }
                 }
             }
-        }
+        };
+        worker.execute();
+        waitDlg.setVisible(true);
     }
 
     private void buildUi() {
@@ -538,6 +587,27 @@ public class CommunicationDialog extends JDialog {
     }
 
     private void executeUploadWithProgress(MaraProtClient client, String password) {
+        java.util.List<cz.maramat.compiler.Problem> errors = cz.maramat.compiler.ProjectChecker.check(project).stream()
+                .filter(p -> p.severity() == cz.maramat.compiler.Problem.Severity.ERROR)
+                .toList();
+        if (!errors.isEmpty()) {
+            StringBuilder msg = new StringBuilder("Cannot upload because the project has errors:\n\n");
+            int shown = Math.min(5, errors.size());
+            for (int i = 0; i < shown; i++) {
+                msg.append("• ").append(errors.get(i).message()).append('\n');
+            }
+            if (errors.size() > shown) {
+                msg.append("...and ").append(errors.size() - shown).append(" more (see Problems panel).");
+            }
+            JOptionPane.showMessageDialog(
+                    this.isShowing() ? this : getOwner(),
+                    msg.toString(),
+                    "Upload Blocked",
+                    JOptionPane.ERROR_MESSAGE
+            );
+            return;
+        }
+
         this.compiledProgram = BytecodeCompiler.compileProgram(project);
         byte[] image = compiledProgram.image();
 
@@ -577,15 +647,30 @@ public class CommunicationDialog extends JDialog {
                 } catch (IOException ex) {
                     System.err.println("Could not write slot map: " + ex.getMessage());
                 }
-                if (!project.getUnitConfig().getModbusSlaveMap().isEmpty()) {
-                    try { client.writeModbusMap(project.getUnitConfig(), project); } catch (Exception ignored) {}
+                StringBuilder mapWarnings = new StringBuilder();
+                try {
+                    client.writeModbusMap(project.getUnitConfig(), project);
+                } catch (Exception ex) {
+                    mapWarnings.append("Modbus map: ").append(ex.getMessage()).append('\n');
                 }
-                if (!project.getUnitConfig().getMqtt().getPublishMap().isEmpty()) {
+                if (!project.getUnitConfig().getMqtt().getPublishMap().isEmpty()
+                        || project.getUnitConfig().getMqtt().getLastStatus() != null) {
                     // Block-pin targets map to VM slots that move with each compile.
-                    try { client.writeMqttMap(project.getUnitConfig(), project); } catch (Exception ignored) {}
+                    try {
+                        client.writeMqttMap(project.getUnitConfig(), project);
+                    } catch (Exception ex) {
+                        mapWarnings.append("MQTT map: ").append(ex.getMessage()).append('\n');
+                    }
                 }
                 if (mode == Mode.UPLOAD) {
                     client.close();
+                }
+                if (!mapWarnings.isEmpty()) {
+                    SwingUtilities.invokeLater(() -> JOptionPane.showMessageDialog(
+                            effectiveOwner,
+                            "Program uploaded, but updating I/O maps failed:\n" + mapWarnings,
+                            "Map Update Warning",
+                            JOptionPane.WARNING_MESSAGE));
                 }
                 return null;
             }
