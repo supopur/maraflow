@@ -991,7 +991,8 @@ public final class MflwEmitter {
             }
             case "IO.Tachometer" -> {
                 int dioPin = parseOptionalDoByte(b.getCustomProperties().get("InputPin"), 2);
-                boolean falling = "FALLING".equalsIgnoreCase(b.getCustomProperties().getOrDefault("TriggerEdge", "RISING"));
+                String edgeMode = b.getCustomProperties().getOrDefault("TriggerEdge", "RISING").trim().toUpperCase();
+                int edgeFlags = "FALLING".equals(edgeMode) ? 1 : ("BOTH".equals(edgeMode) ? 2 : 0);
                 int ppr = parseIntPropOrDefault(b.getCustomProperties().get("PulsesPerRev"), 2, 1, 1000);
                 int timeoutMs = parseIntPropOrDefault(b.getCustomProperties().get("TimeoutMs"), 1000, 50, 60000);
                 int minPulseUs = parseIntPropOrDefault(b.getCustomProperties().get("MinPulseUs"), 50, 0, 65535);
@@ -999,7 +1000,7 @@ public final class MflwEmitter {
                 int hzS  = blockPinSlot.getOrDefault(b.getId() + ":OUT:1", NativeMaraVm.SLOT_ALWAYS_ENABLED);
                 int cntS = blockPinSlot.getOrDefault(b.getId() + ":OUT:2", NativeMaraVm.SLOT_ALWAYS_ENABLED);
                 int stIdx = nextStateIdx++;
-                writeWord(out, NativeMaraVm.OP_TACHOMETER, falling ? 1 : 0, enSlot, rpmS, dioPin);
+                writeWord(out, NativeMaraVm.OP_TACHOMETER, edgeFlags, enSlot, rpmS, dioPin);
                 writeU16(out, inSlotAt(inSlots, firstArg)); // Rst
                 writeU16(out, hzS);
                 writeU16(out, cntS);

@@ -132,7 +132,7 @@ public class StEditorPanel extends JPanel {
     private final VarTableModel varTableModel = new VarTableModel();
     private final JTable varTable = new JTable(varTableModel);
     private final JComboBox<String> threadCombo = new JComboBox<>(new String[]{
-            "T:1 (1000 ms)", "T:2 (100 ms)", "T:3 (10 ms)", "T:4 (1 ms Fast)", "T:5 (Idle Task)"
+            "T:1 (1000 ms)", "T:2 (100 ms)", "T:3 (20 ms)", "T:4 (5 ms Fast)", "T:5 (Idle Task)"
     });
     private final JSpinner orderSpinner = new JSpinner(new SpinnerNumberModel(10, 0, 9999, 10));
 

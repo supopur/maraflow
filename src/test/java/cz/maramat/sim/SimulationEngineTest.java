@@ -253,4 +253,107 @@ public class SimulationEngineTest {
         assertEquals(2, rule0 & 0x02, "Rule 0 activeLow");
         assertEquals(3, (rule0 >>> 2) & 0x1F, "Rule 0 channel DI3");
     }
+
+    @Test
+    void testPidDerivativeSignAllModes() {
+        for (boolean direct : new boolean[]{false, true}) {
+            for (boolean onError : new boolean[]{false, true}) {
+                Project project = new Project();
+                project.getPages().clear();
+                Page page = new Page("Main", IecLanguage.FBD);
+                project.getPages().add(page);
+
+                BlockInstance pid = new BlockInstance(BlockCatalog.getById("Math.PID"), "Pid1", 5, 5, 2, 1);
+                pid.getCustomProperties().put("Action", direct ? "Direct (Cooling)" : "Reverse (Heating)");
+                pid.getCustomProperties().put("DerivSource", onError ? "On Error" : "On Measurement");
+                pid.getCustomProperties().put("OutMin", "-100");
+                pid.getCustomProperties().put("OutMax", "100");
+                pid.getCustomProperties().put("DerivFilterTf", "0");
+                pid.getInputs().get(0).setConstantValue("1");  // En
+                pid.getInputs().get(1).setConstantValue("10"); // PV
+                pid.getInputs().get(2).setConstantValue("50"); // SP
+                pid.getInputs().get(3).setConstantValue("0");  // Kp
+                pid.getInputs().get(4).setConstantValue("0");  // Ki
+                pid.getInputs().get(5).setConstantValue("1");  // Kd
+                page.getBlocks().add(pid);
+
+                SimulationEngine sim = new SimulationEngine(() -> {});
+                sim.stepOnceForTesting(project, 100.0);
+                assertEquals(0.0, pid.getOutputs().get(0).getRuntimeValue(), 1e-6);
+
+                // Ramp PV from 10 -> 20 at constant SP=50 with dt=0.1 s => |D| = 100
+                pid.getInputs().get(1).setConstantValue("20");
+                sim.stepOnceForTesting(project, 100.0);
+                double out = pid.getOutputs().get(0).getRuntimeValue();
+                double expected = direct ? 100.0 : -100.0;
+                assertEquals(expected, out, 1e-6,
+                        "direct=" + direct + " onError=" + onError + " should match On Error sign");
+            }
+        }
+    }
+
+    @Test
+    void testEncodeDateRolloverAndClampingMatchesPlc() {
+        Project project = new Project();
+        project.getPages().clear();
+        Page page = new Page("Main", IecLanguage.FBD);
+        project.getPages().add(page);
+
+        BlockInstance enc = new BlockInstance(BlockCatalog.getById("Main.Timers.EncodeDate"), "Enc1", 5, 5, 2, 1);
+        enc.getCustomProperties().put("TimeZone", "UTC");
+        page.getBlocks().add(enc);
+
+        SimulationEngine sim = new SimulationEngine(() -> {});
+        enc.getInputs().get(0).setConstantValue("1");
+        enc.getInputs().get(1).setConstantValue("2026");
+        enc.getInputs().get(2).setConstantValue("2");
+        enc.getInputs().get(3).setConstantValue("30"); // 30 Feb -> 2 March
+        enc.getInputs().get(4).setConstantValue("0");
+        enc.getInputs().get(5).setConstantValue("0");
+        enc.getInputs().get(6).setConstantValue("0");
+        sim.stepOnceForTesting(project, 20.0);
+        double feb30 = enc.getOutputs().getFirst().getRuntimeValue();
+
+        enc.getInputs().get(2).setConstantValue("3");
+        enc.getInputs().get(3).setConstantValue("2");
+        sim.stepOnceForTesting(project, 20.0);
+        double mar2 = enc.getOutputs().getFirst().getRuntimeValue();
+        assertEquals(mar2, feb30, "30 Feb 2026 must roll over to 2 March 2026");
+
+        // Day > 31 clamps to 31 like mara_vm.c
+        enc.getInputs().get(2).setConstantValue("2");
+        enc.getInputs().get(3).setConstantValue("35");
+        sim.stepOnceForTesting(project, 20.0);
+        double feb35 = enc.getOutputs().getFirst().getRuntimeValue();
+        enc.getInputs().get(3).setConstantValue("31");
+        sim.stepOnceForTesting(project, 20.0);
+        double feb31 = enc.getOutputs().getFirst().getRuntimeValue();
+        assertEquals(feb31, feb35, "Day > 31 must clamp to 31");
+    }
+
+    @Test
+    void testTachometerBothEdgesInSimulator() {
+        Project project = new Project();
+        project.getPages().clear();
+        Page page = new Page("Main", IecLanguage.FBD);
+        project.getPages().add(page);
+
+        BlockInstance tach = new BlockInstance(BlockCatalog.getById("IO.Tachometer"), "T1", 5, 5, 2, 1);
+        tach.getCustomProperties().put("InputPin", "DI2");
+        tach.getCustomProperties().put("TriggerEdge", "BOTH");
+        page.getBlocks().add(tach);
+
+        SimulationEngine sim = new SimulationEngine(() -> {});
+        sim.setOperandValue(project, "DI2", 0.0);
+        sim.stepOnceForTesting(project, 20.0);
+        assertEquals(0.0, tach.getOutputs().get(2).getRuntimeValue());
+
+        sim.setOperandValue(project, "DI2", 1.0);
+        sim.stepOnceForTesting(project, 20.0);
+        assertEquals(1.0, tach.getOutputs().get(2).getRuntimeValue());
+
+        sim.setOperandValue(project, "DI2", 0.0);
+        sim.stepOnceForTesting(project, 20.0);
+        assertEquals(2.0, tach.getOutputs().get(2).getRuntimeValue());
+    }
 }

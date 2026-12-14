@@ -1448,12 +1448,13 @@ public class SimulationEngine {
             case "IO.Tachometer" -> {
                 boolean rst = findInputVal(ins, "Rst", 0.0) != 0.0;
                 String pin = b.getCustomProperties().getOrDefault("InputPin", "DI2");
-                boolean falling = "FALLING".equalsIgnoreCase(b.getCustomProperties().getOrDefault("TriggerEdge", "RISING"));
+                String edgeMode = b.getCustomProperties().getOrDefault("TriggerEdge", "RISING").trim();
                 double ppr = Math.max(1.0, parseDoubleOr(b.getCustomProperties().get("PulsesPerRev"), 2.0));
                 boolean cur = getOperandValue(project, pin) != 0.0;
                 boolean prev = b.isPrevTriggerState();
                 b.setPrevTriggerState(cur);
-                boolean edge = falling ? (!cur && prev) : (cur && !prev);
+                boolean edge = "BOTH".equalsIgnoreCase(edgeMode) ? (cur != prev)
+                        : ("FALLING".equalsIgnoreCase(edgeMode) ? (!cur && prev) : (cur && !prev));
                 long cnt = rst ? 0L : (long) b.getInternalState1();
                 double hz = rst ? 0.0 : b.getInternalState2();
                 if (edge && !rst) {
@@ -1845,7 +1846,8 @@ public class SimulationEngine {
                     saturated = (manOut <= lo || manOut >= hi);
                 } else {
                     double prevSample = b.getInternalState2();
-                    double delta = derivOnErr ? (effErr - prevSample) : -(pv - prevSample);
+                    double measDelta = direct ? (pv - prevSample) : -(pv - prevSample);
+                    double delta = derivOnErr ? (effErr - prevSample) : measDelta;
                     double dPrev = pidDerivPrev.getOrDefault(b.getId(), 0.0);
                     double dTerm = (tfSec > 1e-5)
                             ? ((tfSec * dPrev + kdEff * delta) / (tfSec + dtSec))
@@ -2328,14 +2330,13 @@ public class SimulationEngine {
             case "Main.Timers.EncodeDate" -> {
                 int yr = (int) (ins.size() > 1 ? ins.get(1).getRuntimeValue() : 2026);
                 int mon = Math.clamp((int) (ins.size() > 2 ? ins.get(2).getRuntimeValue() : 1), 1, 12);
-                int day = (int) (ins.size() > 3 ? ins.get(3).getRuntimeValue() : 1);
+                int day = Math.clamp((int) (ins.size() > 3 ? ins.get(3).getRuntimeValue() : 1), 1, 31);
                 int hr = (int) (ins.size() > 4 ? ins.get(4).getRuntimeValue() : 0);
                 int min = (int) (ins.size() > 5 ? ins.get(5).getRuntimeValue() : 0);
                 int sec = (int) (ins.size() > 6 ? ins.get(6).getRuntimeValue() : 0);
                 try {
                     cz.maramat.model.TimeZoneRule tz = cz.maramat.model.TimeZoneRule.fromBlock(b);
-                    long baseEpoch = tz.localToUtc(yr, mon, 1, 0, 0, 0);
-                    long epoch = baseEpoch + (day - 1L) * 86400L + hr * 3600L + min * 60L + sec;
+                    long epoch = tz.localToUtc(yr, mon, day, hr, min, sec);
                     outs.getFirst().setRuntimeValue(DataType.convertValue(epoch, DataType.LONG, outs.getFirst().getDataType()));
                 } catch (Exception ignored) {
                     outs.getFirst().setRuntimeValue(0.0);

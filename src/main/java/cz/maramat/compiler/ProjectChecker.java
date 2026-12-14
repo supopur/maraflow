@@ -3,6 +3,7 @@ package cz.maramat.compiler;
 import cz.maramat.compiler.Problem.Location;
 import cz.maramat.compiler.Problem.Severity;
 import cz.maramat.model.BlockInstance;
+import cz.maramat.model.DataType;
 import cz.maramat.model.IecLanguage;
 import cz.maramat.model.LadderElement;
 import cz.maramat.model.LadderRung;
@@ -15,6 +16,7 @@ import cz.maramat.model.params.ParamKind;
 import cz.maramat.model.params.ParamSpec;
 import cz.maramat.sim.StInterpreter;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -47,6 +49,10 @@ public final class ProjectChecker {
     static final int MAX_LONG_SLOTS = 256;
     static final int MAX_FLOAT_SLOTS = 1024;
     static final int MAX_STATE_SLOTS = 512;
+    static final int MAX_REST_SLOTS = 4;
+    static final int MAX_REST_URL_BYTES = 128;
+    static final int MAX_REST_KEY_BYTES = 32;
+    static final int MAX_MODBUS_RTU_REQUESTS = 16;
 
     private static final Set<String> STUB_BLOCKS = Set.of(
             "Comm.ModbusTCP.MbTcpRead",
@@ -58,7 +64,6 @@ public final class ProjectChecker {
 
     /** Blocks that drive shared hardware and misbehave when placed more than once. */
     private static final Map<String, String> SINGLE_INSTANCE = Map.of(
-            "IO.CH455G", "Only one CH455G display driver should run; more of them interleave their scans and the digits ghost.",
             "Main.Safety.EStop", "Only one E-Stop block should supervise the machine; more of them race on the trip state.");
 
     private static final Set<String> I2C_SENSORS = Set.of("Comm.I2C.TMP75", "Comm.I2C.BME280", "Comm.I2C.SHT40");
@@ -94,6 +99,7 @@ public final class ProjectChecker {
         checkParams(allBlocks, out);
         checkPins(project, runtimeBlocks, out);
         checkSingleInstance(runtimeBlocks, out);
+        checkCh455g(runtimeBlocks, out);
         checkPools(runtimeBlocks, out);
         checkArrays(runtimeBlocks, out);
         checkRetentiveSlots(runtimeBlocks, out);
@@ -103,6 +109,8 @@ public final class ProjectChecker {
         checkEncoders(runtimeBlocks, out);
         checkRegisterWriters(runtimeBlocks, out);
         checkModbusWriters(runtimeBlocks, out);
+        checkModbusRtuRequests(runtimeBlocks, out);
+        checkRest(runtimeBlocks, out);
         checkVmLimits(project, out);
         out.sort(Comparator.comparing(Problem::severity));
         return out;
@@ -463,11 +471,30 @@ public final class ProjectChecker {
         }
     }
 
+    private static void checkCh455g(List<Placed> blocks, List<Problem> out) {
+        List<Placed> found = blocks.stream().filter(p -> p.id().equals("IO.CH455G")).toList();
+        if (found.size() < 2) return;
+        Set<String> pinPairs = new LinkedHashSet<>();
+        for (Placed p : found) {
+            pinPairs.add(BlockParams.physicalPin(p.prop("SclPin")) + "|" + BlockParams.physicalPin(p.prop("SdaPin")));
+        }
+        if (pinPairs.size() > 1) {
+            out.add(new Problem(Severity.ERROR, "Hardware",
+                    "Multiple CH455G display blocks use different pins; the PLC firmware has one CH455G driver instance.",
+                    found.stream().map(Placed::loc).toList()));
+        } else {
+            out.add(new Problem(Severity.WARNING, "Hardware",
+                    "Only one CH455G display driver should run; more of them interleave their scans and the digits ghost.",
+                    found.stream().map(Placed::loc).toList()));
+        }
+    }
+
     private static void checkPools(List<Placed> blocks, List<Problem> out) {
         pool(blocks, out, p -> p.id().equals("Math.PID"), MAX_PID, "PID controllers");
         pool(blocks, out, p -> p.id().equals("IO.StepperCoil") || p.id().equals("IO.StepperStepDir"), MAX_STEPPER_AXES, "stepper axes");
         pool(blocks, out, p -> p.id().equals("IO.Encoder"), MAX_ENCODERS, "encoders");
         pool(blocks, out, p -> p.id().equals("Main.Filters.MovingAvg"), MAX_MOVING_AVG, "moving averages");
+        pool(blocks, out, p -> p.id().equals("Comm.REST.RestGet") || p.id().equals("Comm.REST.RestPost"), MAX_REST_SLOTS, "REST blocks");
     }
 
     private static void pool(List<Placed> blocks, List<Problem> out, java.util.function.Predicate<Placed> match, int max, String what) {
@@ -484,8 +511,18 @@ public final class ProjectChecker {
         Map<Integer, List<Placed>> byAddr = new LinkedHashMap<>();
         for (Placed p : blocks) {
             if (!I2C_SENSORS.contains(p.id()) && !I2C_GENERIC.contains(p.id())) continue;
-            Integer a = BlockParams.parseHex(p.prop("DeviceAddressHex"));
-            if (a != null) byAddr.computeIfAbsent(a, k -> new ArrayList<>()).add(p);
+            String raw = p.prop("DeviceAddressHex").trim();
+            Integer a = BlockParams.parseHex(raw.isEmpty() ? "" : raw.split("\\s+")[0]);
+            if (a != null) {
+                if (I2C_SENSORS.contains(p.id()) && !isSupportedSensorAddress(p.id(), a)) {
+                    out.add(new Problem(Severity.ERROR, "I2C",
+                            p.block().getName() + " (" + p.block().getTypeName() + ") does not support I2C address "
+                                    + String.format("0x%02X", a) + "; supported addresses: "
+                                    + supportedAddressesLabel(p.id()) + ".",
+                            List.of(p.loc())));
+                }
+                byAddr.computeIfAbsent(a, k -> new ArrayList<>()).add(p);
+            }
         }
         for (Map.Entry<Integer, List<Placed>> e : byAddr.entrySet()) {
             List<Placed> on = e.getValue();
@@ -603,7 +640,8 @@ public final class ProjectChecker {
             if (!p.id().equals("Comm.ModbusRTU.MbRtuWrite") && !p.id().equals("Comm.ModbusTCP.MbTcpWrite")) continue;
             writers.computeIfAbsent(key.apply(p), k -> new ArrayList<>()).add(p);
         }
-        for (List<Placed> w : writers.values()) {
+        for (Map.Entry<String, List<Placed>> e : writers.entrySet()) {
+            List<Placed> w = e.getValue();
             if (w.size() < 2) continue;
             Placed f = w.getFirst();
             out.add(new Problem(Severity.WARNING, "Modbus",
@@ -611,6 +649,87 @@ public final class ProjectChecker {
                             + "; they overwrite each other.",
                     w.stream().map(Placed::loc).toList()));
         }
+    }
+
+    private static void checkModbusRtuRequests(List<Placed> blocks, List<Problem> out) {
+        Map<String, List<Location>> byRequest = new LinkedHashMap<>();
+        for (Placed p : blocks) {
+            if (!"Comm.ModbusRTU.MbRtuRead".equals(p.id()) && !"Comm.ModbusRTU.MbRtuWrite".equals(p.id())) continue;
+            boolean isWrite = "Comm.ModbusRTU.MbRtuWrite".equals(p.id());
+            int slaveId = parseIntClamped(p.prop("SlaveId"), 1, 1, 247);
+            int regType = parseModbusRegType(p.prop("RegisterType"));
+            int regAddr = parseIntClamped(p.prop("RegisterAddress"), 0, 0, 65535);
+            BlockInstance b = p.block();
+            DataType valDt = isWrite
+                    ? (b.getInputs().size() > 1 ? b.getInputs().get(1).getDataType() : DataType.INT)
+                    : (b.getOutputs().isEmpty() ? DataType.INT : b.getOutputs().getFirst().getDataType());
+            boolean is32Bit = (valDt == DataType.FLOAT || valDt == DataType.LONG);
+            int descId = (slaveId & 0xFF) | ((regType & 0x03) << 8) | ((isWrite ? 1 : 0) << 10) | ((is32Bit ? 1 : 0) << 11);
+            byRequest.computeIfAbsent(descId + ":" + regAddr, k -> new ArrayList<>()).add(p.loc());
+        }
+        if (byRequest.size() > MAX_MODBUS_RTU_REQUESTS) {
+            List<Location> extraLocs = byRequest.values().stream().skip(MAX_MODBUS_RTU_REQUESTS).flatMap(List::stream).toList();
+            out.add(new Problem(Severity.ERROR, "Modbus",
+                    "The PLC supports at most " + MAX_MODBUS_RTU_REQUESTS + " distinct Modbus RTU master requests ("
+                            + byRequest.size() + " configured).",
+                    dedupe(extraLocs)));
+        }
+    }
+
+    private static void checkRest(List<Placed> blocks, List<Problem> out) {
+        for (Placed p : blocks) {
+            if (!"Comm.REST.RestGet".equals(p.id()) && !"Comm.REST.RestPost".equals(p.id())) continue;
+            int urlBytes = p.prop("EndpointUrl").trim().getBytes(StandardCharsets.UTF_8).length;
+            if (urlBytes > MAX_REST_URL_BYTES) {
+                out.add(new Problem(Severity.ERROR, "REST",
+                        p.block().getName() + " Endpoint URL (" + urlBytes + " bytes) exceeds the PLC limit of "
+                                + MAX_REST_URL_BYTES + " bytes and will be cut.",
+                        List.of(p.loc())));
+            }
+            int keyBytes = p.prop("JsonKey").trim().getBytes(StandardCharsets.UTF_8).length;
+            if (keyBytes > MAX_REST_KEY_BYTES) {
+                out.add(new Problem(Severity.ERROR, "REST",
+                        p.block().getName() + " JSON Key (" + keyBytes + " bytes) exceeds the PLC limit of "
+                                + MAX_REST_KEY_BYTES + " bytes and will be cut.",
+                        List.of(p.loc())));
+            }
+        }
+    }
+
+    private static boolean isSupportedSensorAddress(String defId, int addr) {
+        return switch (defId) {
+            case "Comm.I2C.SHT40" -> addr == 0x44 || addr == 0x45;
+            case "Comm.I2C.TMP75" -> addr >= 0x48 && addr <= 0x4F;
+            case "Comm.I2C.BME280" -> addr == 0x76 || addr == 0x77;
+            default -> true;
+        };
+    }
+
+    private static String supportedAddressesLabel(String defId) {
+        return switch (defId) {
+            case "Comm.I2C.SHT40" -> "0x44, 0x45";
+            case "Comm.I2C.TMP75" -> "0x48..0x4F";
+            case "Comm.I2C.BME280" -> "0x76, 0x77";
+            default -> "";
+        };
+    }
+
+    private static int parseIntClamped(String raw, int defVal, int minVal, int maxVal) {
+        if (raw == null || raw.isBlank()) return defVal;
+        try {
+            return Math.clamp(Integer.parseInt(raw.trim()), minVal, maxVal);
+        } catch (NumberFormatException e) {
+            return defVal;
+        }
+    }
+
+    private static int parseModbusRegType(String raw) {
+        if (raw == null) return 2;
+        String u = raw.toUpperCase(Locale.ROOT);
+        if (u.startsWith("MCO") || u.contains("COIL") || u.contains("0X")) return 0;
+        if (u.startsWith("MDI") || u.contains("DISCRETE") || u.contains("1X")) return 1;
+        if (u.startsWith("MIR") || u.contains("INPUT REG") || u.contains("3X")) return 3;
+        return 2;
     }
 
     // ------------------------------------------------------------------ helpers

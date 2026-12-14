@@ -24,7 +24,7 @@ Out = P + I + D + FF, limited to Output Min..Output Max
 
 - **Parallel form** (default): `Kp`, `Ki`, `Kd` act independently. `Ki = 0` clears the integral.
 - **ISA Standard form**: `Kp` multiplies all three terms. The `Ki` pin is the integral time `Ti` and the `Kd` pin is the derivative time `Td`, both in seconds. The integral gain becomes `Kp / Ti` and the derivative gain `Kp * Td`. `Ti = 0` turns the integral off.
-- **Derivative**: `de` is the change of `-PV` since the previous scan (On Measurement, default, no kick when `SP` steps) or the change of `e` (On Error). With `Derivative Filter = 0` the derivative is unfiltered: `D = Kd * de / dt`.
+- **Derivative**: `de` is the change of `-PV` (Reverse, Heating) or `+PV` (Direct, Cooling) since the previous scan (On Measurement, default, no kick when `SP` steps), or the change of `e` (On Error). With `Derivative Filter = 0` the derivative is unfiltered: `D = Kd * de / dt`.
 - **Anti-windup**: while the output is at a limit and the error would push it further, the integral stops growing. The integral is also limited so that `P + I + FF` stays inside the output limits. Because the integral stores `Ki * e * dt` sums, changing `Ki` while running does not make the output jump.
 - **Deadband**: an error within `+/- Deadband` counts as `0`. Outside the band the band is subtracted, so there is no step at its edge.
 
@@ -74,5 +74,5 @@ caption "TempPID holds the tank at 60 degC and drives Out in 0..100 %. HeaterSSR
 ## Tips
 
 - Tuning usually starts with `Ki = 0` and `Kd = 0`; `Kp` is raised until the loop responds well, then `Ki` removes the remaining offset.
-- With `Direct, Cooling` and `Kd > 0`, Derivative On should be `On Error`. The measurement derivative is always computed from `-PV`, which works against direct action.
+- In both `Reverse, Heating` and `Direct, Cooling`, `On Measurement` applies the action sign to the `PV` change, so `D` acts against sudden `PV` changes without kicking when `SP` steps.
 - A noisy `PV` needs smoothing with `Main.Filters.LowPass` before `Kd` is used, or a higher Derivative Filter.

@@ -46,14 +46,20 @@ class ProjectCheckerTest {
     }
 
     @Test
-    void secondDisplayDriverWarns() {
+    void secondDisplayDriverWarnsOnSamePinsAndErrorsOnDifferentPins() {
         add("IO.CH455G");
         assertTrue(problems("Hardware").isEmpty());
-        add("IO.CH455G").getCustomProperties().put("SclPin", "DIO6");
-        List<Problem> p = problems("Hardware");
-        assertEquals(1, p.size());
-        assertEquals(Problem.Severity.WARNING, p.getFirst().severity());
-        assertEquals(2, p.getFirst().locations().size());
+        BlockInstance second = add("IO.CH455G");
+        List<Problem> warn = problems("Hardware");
+        assertEquals(1, warn.size());
+        assertEquals(Problem.Severity.WARNING, warn.getFirst().severity());
+        assertEquals(2, warn.getFirst().locations().size());
+
+        second.getCustomProperties().put("SclPin", "DIO6");
+        List<Problem> err = problems("Hardware");
+        assertEquals(1, err.size());
+        assertEquals(Problem.Severity.ERROR, err.getFirst().severity());
+        assertEquals(2, err.getFirst().locations().size());
     }
 
     @Test
@@ -80,8 +86,8 @@ class ProjectCheckerTest {
         add("Comm.I2C.SHT40");
         add("Comm.I2C.TMP75").getCustomProperties().put("DeviceAddressHex", "0x44");
         List<Problem> p = problems("I2C");
-        assertEquals(1, p.size(), p.toString());
-        assertEquals(Problem.Severity.ERROR, p.getFirst().severity());
+        assertTrue(p.stream().anyMatch(pr -> pr.severity() == Problem.Severity.ERROR
+                && pr.message().contains("share I2C address 0x44")), p.toString());
     }
 
     @Test
@@ -145,5 +151,53 @@ class ProjectCheckerTest {
         add("Bool.And").setName("X");
         add("Bool.Or").setName("x");
         assertEquals(1, problems("Names").size());
+    }
+
+    @Test
+    void restLimitsAndLengthsAreErrors() {
+        BlockInstance r1 = add("Comm.REST.RestGet");
+        r1.getCustomProperties().put("EndpointUrl", "http://example.com/" + "a".repeat(115));
+        r1.getCustomProperties().put("JsonKey", "k".repeat(33));
+        List<Problem> restProbs = problems("REST");
+        assertEquals(2, restProbs.size(), restProbs.toString());
+        assertTrue(restProbs.stream().allMatch(p -> p.severity() == Problem.Severity.ERROR));
+
+        r1.getCustomProperties().put("EndpointUrl", "http://192.168.1.100/api/val");
+        r1.getCustomProperties().put("JsonKey", "value");
+        assertTrue(problems("REST").isEmpty());
+
+        for (int i = 0; i < 4; i++) {
+            add(i % 2 == 0 ? "Comm.REST.RestGet" : "Comm.REST.RestPost");
+        }
+        List<Problem> hw = problems("Hardware");
+        assertEquals(1, hw.size(), hw.toString());
+        assertEquals(Problem.Severity.ERROR, hw.getFirst().severity());
+        assertEquals(1, hw.getFirst().locations().size());
+    }
+
+    @Test
+    void moreThanSixteenDistinctModbusRtuRequestsIsError() {
+        for (int i = 0; i < 16; i++) {
+            add("Comm.ModbusRTU.MbRtuRead").getCustomProperties().put("RegisterAddress", Integer.toString(i));
+        }
+        // Duplicate of an existing descriptor/register pair does not exceed 16 distinct requests.
+        add("Comm.ModbusRTU.MbRtuRead").getCustomProperties().put("RegisterAddress", "0");
+        assertTrue(problems("Modbus").isEmpty(), problems("Modbus").toString());
+
+        // 17th distinct pair triggers an ERROR.
+        add("Comm.ModbusRTU.MbRtuRead").getCustomProperties().put("RegisterAddress", "16");
+        List<Problem> p = problems("Modbus");
+        assertEquals(1, p.size(), p.toString());
+        assertEquals(Problem.Severity.ERROR, p.getFirst().severity());
+    }
+
+    @Test
+    void unsupportedSensorI2cAddressesAreErrors() {
+        add("Comm.I2C.SHT40").getCustomProperties().put("DeviceAddressHex", "0x46");
+        add("Comm.I2C.TMP75").getCustomProperties().put("DeviceAddressHex", "0x47");
+        add("Comm.I2C.BME280").getCustomProperties().put("DeviceAddressHex", "0x75");
+        List<Problem> p = problems("I2C");
+        assertEquals(3, p.size(), p.toString());
+        assertTrue(p.stream().allMatch(pr -> pr.severity() == Problem.Severity.ERROR));
     }
 }

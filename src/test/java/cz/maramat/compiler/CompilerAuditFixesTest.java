@@ -167,4 +167,100 @@ class CompilerAuditFixesTest {
         assertTrue(problems.stream().anyMatch(pr -> pr.category().equals("Registers") && pr.message().contains("64")),
                 problems.toString());
     }
+
+    @Test
+    void tachometerEmitsExpectedEdgeFlagsAndNativePidDerivMatchesAction() {
+        String[] edges = {"RISING", "FALLING", "BOTH"};
+        int[] expectedFlags = {0, 1, 2};
+        for (int idx = 0; idx < edges.length; idx++) {
+            Project p = new Project();
+            p.getPages().clear();
+            Page main = new Page("Main", IecLanguage.FBD);
+            BlockInstance tach = new BlockInstance(BlockCatalog.getById("IO.Tachometer"), "T1", 10, 10, 2, 10);
+            tach.getCustomProperties().put("TriggerEdge", edges[idx]);
+            main.getBlocks().add(tach);
+            p.getPages().add(main);
+
+            var prog = BytecodeCompiler.compileProgram(p);
+            byte[] img = prog.image();
+            int t2Off = java.nio.ByteBuffer.wrap(img).order(java.nio.ByteOrder.LITTLE_ENDIAN).getInt(44 + 2 * 4);
+            assertTrue(t2Off > 0 && t2Off + 1 < img.length);
+            assertEquals(NativeMaraVm.OP_TACHOMETER, img[t2Off] & 0xFF);
+            assertEquals(expectedFlags[idx], img[t2Off + 1] & 0xFF, "TriggerEdge=" + edges[idx]);
+        }
+
+        // Verify NativeMaraVm PID derivative sign for Direct/Reverse x On Measurement/On Error
+        for (boolean direct : new boolean[]{false, true}) {
+            for (boolean onError : new boolean[]{false, true}) {
+                Project p = new Project();
+                p.getPages().clear();
+                Page main = new Page("Main", IecLanguage.FBD);
+                BlockInstance ai = new BlockInstance(BlockCatalog.getById("IO.IREF"), "PvIn", 2, 10, 2, 5);
+                ai.setIoRefChannel("AI0");
+                BlockInstance pid = new BlockInstance(BlockCatalog.getById("Math.PID"), "Pid1", 10, 10, 2, 10);
+                pid.getCustomProperties().put("Action", direct ? "Direct (Cooling)" : "Reverse (Heating)");
+                pid.getCustomProperties().put("DerivSource", onError ? "On Error" : "On Measurement");
+                pid.getCustomProperties().put("OutMin", "-100");
+                pid.getCustomProperties().put("OutMax", "100");
+                pid.getCustomProperties().put("DerivFilterTf", "0");
+                pid.getInputs().get(2).setConstantValue("50"); // SP
+                pid.getInputs().get(3).setConstantValue("0");  // Kp
+                pid.getInputs().get(4).setConstantValue("0");  // Ki
+                pid.getInputs().get(5).setConstantValue("1");  // Kd
+                main.getBlocks().addAll(List.of(ai, pid));
+                main.getWires().add(new Wire(ai.getId(), 0, pid.getId(), 1, "wPv",
+                        ai.getOutputPinAnchorGrid(0), pid.getInputPinAnchorGrid(1)));
+                p.getPages().add(main);
+
+                var prog = BytecodeCompiler.compileProgram(p);
+                Integer outSlot = prog.operandToSlot().get("Pid1.Out");
+                assertNotNull(outSlot);
+
+                try (NativeMaraVm vm = new NativeMaraVm()) {
+                    assertEquals(0, vm.loadImage(prog.image()));
+                    assertEquals(0, vm.setState(NativeMaraVm.RunState.RUNNING));
+                    vm.setVirtualAi(0, 10);
+                    assertEquals(0, vm.stepThread(2, 100_000));
+                    assertEquals(0.0, vm.readSlotAsDouble(outSlot), 1e-4);
+
+                    vm.setVirtualAi(0, 20);
+                    assertEquals(0, vm.stepThread(2, 100_000));
+                    double dOut = vm.readSlotAsDouble(outSlot);
+                    if (direct) {
+                        assertTrue(dOut > 50.0, "Direct PV ramp up should give positive D, got " + dOut);
+                    } else {
+                        assertTrue(dOut < -50.0, "Reverse PV ramp up should give negative D, got " + dOut);
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    void nativeVmWeeklyScheduleUsesHostLocalTime() {
+        java.time.ZonedDateTime now = java.time.ZonedDateTime.now();
+        int nowMin = now.getHour() * 60 + now.getMinute();
+        int onMin = Math.floorMod(nowMin - 5, 1440);
+        int offMin = Math.floorMod(nowMin + 5, 1440);
+
+        Project p = new Project();
+        p.getPages().clear();
+        Page main = new Page("Main", IecLanguage.FBD);
+        BlockInstance ws = new BlockInstance(BlockCatalog.getById("Main.Timers.WeeklySchedule"), "Ws1", 10, 10, 2, 10);
+        ws.getCustomProperties().put("DaysMask", "1111111");
+        ws.getCustomProperties().put("OnTime", String.format("%02d:%02d", onMin / 60, onMin % 60));
+        ws.getCustomProperties().put("OffTime", String.format("%02d:%02d", offMin / 60, offMin % 60));
+        main.getBlocks().add(ws);
+        p.getPages().add(main);
+
+        var prog = BytecodeCompiler.compileProgram(p);
+        Integer qSlot = prog.operandToSlot().get("Ws1.Q");
+        assertNotNull(qSlot);
+        try (NativeMaraVm vm = new NativeMaraVm()) {
+            assertEquals(0, vm.loadImage(prog.image()));
+            assertEquals(0, vm.setState(NativeMaraVm.RunState.RUNNING));
+            assertEquals(0, vm.stepThread(2, 100_000));
+            assertEquals(1.0, vm.readSlotAsDouble(qSlot), "WeeklySchedule should be active in local time window");
+        }
+    }
 }

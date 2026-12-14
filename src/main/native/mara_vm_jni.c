@@ -199,6 +199,25 @@ static bool sim_set_station_id(uint8_t stationId)
     return (stationId >= 1U && stationId <= 247U);
 }
 
+static int64_t sim_tz_utc_to_local(int64_t utcSec)
+{
+    time_t t = (time_t)utcSec;
+    struct tm localTm;
+#if defined(_WIN32)
+    if (localtime_s(&localTm, &t) == 0) {
+        long tzSec = 0;
+        _get_timezone(&tzSec);
+        return utcSec - (int64_t)tzSec + ((localTm.tm_isdst > 0) ? 3600 : 0);
+    }
+    return utcSec;
+#else
+    if (localtime_r(&t, &localTm) != NULL) {
+        return utcSec + (int64_t)localTm.tm_gmtoff;
+    }
+    return utcSec;
+#endif
+}
+
 JNIEXPORT jlong JNICALL Java_cz_maramat_vm_NativeMaraVm_nativeCreate(JNIEnv *p_env, jclass cls)
 {
     (void)p_env;
@@ -210,14 +229,14 @@ JNIEXPORT jlong JNICALL Java_cz_maramat_vm_NativeMaraVm_nativeCreate(JNIEnv *p_e
     }
 
     VmHalVtable_t hal = {
-        .di_read         = sim_di_read,
-        .do_write        = sim_do_write,
-        .ai_read         = sim_ai_read,
-        .ao_write        = sim_ao_write,
-        .pwm_set         = sim_pwm_set,
-        .time_micros     = NULL,
-        .rtc_unix_sec    = sim_rtc_unix_sec,
-        .rng_next        = NULL,
+        .di_read          = sim_di_read,
+        .do_write         = sim_do_write,
+        .ai_read          = sim_ai_read,
+        .ao_write         = sim_ao_write,
+        .pwm_set          = sim_pwm_set,
+        .time_micros      = NULL,
+        .rtc_unix_sec     = sim_rtc_unix_sec,
+        .rng_next         = NULL,
         .retentive_write  = NULL,
         .retentive_read   = NULL,
         .comm_exec        = sim_comm_exec,
@@ -226,7 +245,9 @@ JNIEXPORT jlong JNICALL Java_cz_maramat_vm_NativeMaraVm_nativeCreate(JNIEnv *p_e
         .encoder_poll     = sim_encoder_poll,
         .get_sys_info     = sim_get_sys_info,
         .rtc_set_unix_sec = sim_rtc_set_unix_sec,
-        .set_station_id   = sim_set_station_id
+        .set_station_id   = sim_set_station_id,
+        .system_cmd       = NULL,
+        .tz_utc_to_local  = sim_tz_utc_to_local
     };
 
     VM_Init(&p_ctx->vm, &hal);
