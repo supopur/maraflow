@@ -54,6 +54,18 @@ jpackage \
   --icon "$ICON_PATH" \
   --dest "$DIST_DIR"
 
+DFU_SRC_DIR="$SCRIPT_DIR/packaging/dfu-util"
+if [[ -f "$DFU_SRC_DIR/macos/dfu-util" ]]; then
+    DFU_DST_DIR="$DIST_DIR/$APP_NAME.app/Contents/app/dfu-util"
+    mkdir -p "$DFU_DST_DIR"
+    cp "$DFU_SRC_DIR/macos/dfu-util" "$DFU_DST_DIR/dfu-util"
+    chmod +x "$DFU_DST_DIR/dfu-util"
+    cp "$DFU_SRC_DIR/SOURCES.md" "$DFU_DST_DIR/"
+    cp -R "$DFU_SRC_DIR/licenses" "$DFU_DST_DIR/"
+else
+    echo "Warning: $DFU_SRC_DIR/macos/dfu-util not found; the DMG will rely on a user-installed dfu-util." >&2
+fi
+
 if command -v codesign >/dev/null 2>&1; then
     echo "==> 3/3: Ad-hoc signing $APP_NAME.app..."
     codesign --force --deep --sign - "$DIST_DIR/$APP_NAME.app"

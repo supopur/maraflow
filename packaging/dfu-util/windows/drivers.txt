@@ -1,0 +1,2 @@
+# STM32 ROM bootloader (USB DFU) only; installed by the MaraFlow installer with --all, never --force
+winusb,STM32 Bootloader,0483,DF11,6d98a87f-4ecf-464d-89ed-8c684d857a75

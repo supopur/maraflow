@@ -383,49 +383,69 @@ public class DfuFirmwareUpdateDialog extends JDialog {
         }
         String problem = Dfu.rawImageProblem(file);
         if (problem != null) return file.getFileName() + " cannot be flashed: " + problem + ".";
-        String tool = Dfu.detectTool();
-        if (tool == null) {
+        List<String> tools = Dfu.detectTools();
+        if (tools.isEmpty()) {
             appendLine("No DFU tool found. " + Dfu.installHint().replace('\n', ' '));
             return "No DFU tool found on this computer. " + Dfu.installHint().replace('\n', ' ');
         }
-        appendLine("DFU tool: " + tool);
+        appendLine("DFU tools: " + String.join(", ", tools));
 
-        if (Dfu.deviceAttached(tool)) {
-            appendLine("The PLC is already in bootloader mode.");
+        Dfu.Probe probe = Dfu.probe(tools);
+        String tool = null;
+        if (probe.status() == Dfu.Status.ATTACHED) {
+            tool = probe.tool();
+            appendLine("The PLC is already in bootloader mode (found via " + tool + ").");
+        } else if (probe.status() == Dfu.Status.NO_PERMISSION && isLinux()) {
+            appendLine(Dfu.linuxUdevHint());
+            return Dfu.linuxUdevHint();
         } else {
             status("Restarting the PLC into bootloader mode...");
             String err = rebootIntoDfu();
             if (err != null) return err;
             status("Waiting for the PLC's bootloader...");
             long until = System.currentTimeMillis() + DFU_APPEAR_TIMEOUT_MS;
-            boolean seen = false;
+            int noPermCount = 0;
             while (System.currentTimeMillis() < until) {
                 Thread.sleep(700);
-                if (Dfu.deviceAttached(tool)) {
-                    seen = true;
+                probe = Dfu.probe(tools);
+                if (probe.status() == Dfu.Status.ATTACHED) {
+                    tool = probe.tool();
                     break;
                 }
+                if (probe.status() == Dfu.Status.NO_PERMISSION && isLinux()) {
+                    if (++noPermCount >= 3) {
+                        appendLine(Dfu.linuxUdevHint());
+                        return Dfu.linuxUdevHint();
+                    }
+                } else {
+                    noPermCount = 0;
+                }
             }
-            if (!seen) {
+            if (tool == null) {
+                if (probe.status() == Dfu.Status.NO_PERMISSION && isLinux()) {
+                    appendLine(Dfu.linuxUdevHint());
+                    return Dfu.linuxUdevHint();
+                }
                 appendLine("No DFU device (" + Dfu.DFU_VID_PID + ") appeared within " + DFU_APPEAR_TIMEOUT_MS / 1000 + " s.");
                 return "The PLC did not appear in bootloader mode. Check the USB cable"
-                        + (isWindows() ? " and that the STM32 DFU driver is installed" : "")
+                        + (isWindows() ? "; the USB driver for the STM32 bootloader may be missing, and reinstalling MaraFlow installs it" : "")
                         + ", then click Flash again.";
             }
-            appendLine("Bootloader found.");
+            appendLine("Bootloader found (via " + tool + ").");
         }
 
+        String activeTool = tool;
         status("Writing the firmware...");
         SwingUtilities.invokeLater(() -> {
             progress.setIndeterminate(false);
             progress.setValue(0);
         });
-        List<String> cmd = Dfu.flashCommand(tool, file);
+        List<String> cmd = Dfu.flashCommand(activeTool, file);
         appendLine("Running: " + String.join(" ", cmd));
         Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
         Thread reader = Thread.ofVirtual().name("dfu-output").start(() -> {
             try {
-                readToolOutput(tool, p.getInputStream());
+                readToolOutput(activeTool, p.getInputStream());
             } catch (IOException ignored) {}
         });
         if (!p.waitFor(120, java.util.concurrent.TimeUnit.SECONDS)) {
@@ -512,6 +532,10 @@ public class DfuFirmwareUpdateDialog extends JDialog {
 
     private static boolean isWindows() {
         return System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win");
+    }
+
+    private static boolean isLinux() {
+        return System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("linux");
     }
 
     private static String escape(String s) {
