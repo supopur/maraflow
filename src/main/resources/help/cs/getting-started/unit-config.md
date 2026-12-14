@@ -1,6 +1,6 @@
 ---
 title: Konfigurace jednotky (Unit Config)
-tags: [unit-config, station-id, ethernet, dhcp, static-ip, rs485, password, boot, estop]
+tags: [unit-config, station-id, ethernet, dhcp, static-ip, dns, timezone, dst, rs485, password, pin, boot, estop]
 level: beginner
 see: [getting-started/upload, getting-started/rs485-and-modbus, getting-started/mqtt, blocks/Main.Safety.EStop]
 ---
@@ -39,8 +39,10 @@ Po změně IP adresy, portu, přenosové rychlosti nebo Station ID, přes které
 Tato nastavení se používají v režimu Ethernet.
 
 - **IP Mode:** `Static IP` nebo `DHCP`. Nové PLC používá `Static IP` s **Static IPv4** `192.168.1.77`, **Subnet Mask** `255.255.255.0` a **Gateway** `192.168.1.1`. Při `DHCP` přidělí adresu síť a PLC je pak dostupné pod svým názvem, například `duinos.local`.
+- **DNS Server:** volitelná IPv4 adresa pro překlad jmen (například adresa brokeru MQTT nebo serveru NTP). Prázdné pole nastaví automatické DNS (`0.0.0.0`), které v režimu `DHCP` použije servery z DHCP a v režimu `Static IP` bránu a `1.1.1.1`. K dispozici u firmwaru s podporou rozšířené konfigurace jednotky.
 - **MaraProt TCP Port:** port, ke kterému se MaraFlow připojuje, výchozí `5020`.
-- **Enable NTP Clock Sync** a **NTP Server:** PLC si nastavuje hodiny podle časového serveru. Ve výchozím stavu vypnuto. Výchozí server `pool.ntp.org` je na internetu, takže PLC potřebuje správnou bránu a přístup k internetu.
+- **Enable NTP Clock Sync** a **NTP Server:** PLC si nastavuje hodiny podle časového serveru. Ve výchozím stavu vypnuto. Výchozí server `pool.ntp.org` je na internetu, takže PLC potřebuje správnou bránu, DNS a přístup k internetu.
+- **Time Zone (UTC)** a **Daylight Saving:** posun standardního času vůči UTC (`-12:00` až `+14:00` po 15 minutách, výchozí `+01:00`) a pravidlo letního času (`None` nebo `EU`). Tato nastavení ovlivňují blok [WeeklySchedule](help:blocks/Main.Timers.WeeklySchedule); samotné hardwarové hodiny RTC zůstávají v UTC. K dispozici u firmwaru s podporou rozšířené konfigurace jednotky.
 
 ## Sběrnice RS-485 (RS-485 / Serial Bus Configuration)
 
@@ -51,7 +53,8 @@ Tato nastavení se používají v režimu Ethernet.
 
 - **RUN Output**, **FAULT Output**, **E-STOP Output:** digitální výstup, který PLC zapne, když program běží, po chybě, nebo když je E-Stop aktivní. Výchozí `None`.
 - **Power-On Boot Mode:** `Auto-Run` (výchozí) spustí program po zapnutí napájení. `Boot to STOP` ho nechá zastavený až do dalšího nahrání.
-- **Access Password:** heslo PLC, nejvýše 10 znaků. Nové PLC má heslo `admin`.
+- **Access Password:** heslo správce PLC, nejvýše 32 bajtů UTF-8 u aktuálního firmwaru (nejvýše 10 bajtů UTF-8 u staršího firmwaru). Nové PLC má heslo `admin`. Prázdné pole stávající heslo zachová; volba **Clear password** ho odstraní (povoleno pouze přes USB).
+- **Web HMI Operator PIN:** volitelný PIN o délce nejvýše 16 bajtů UTF-8, kterým Web HMI ověřuje zápisy do slotů (`X-Hmi-Pin`) bez oprávnění správce. Prázdné pole stávající PIN zachová; volba **Clear PIN** ho odstraní. Pokud není operátorský PIN nastaven, Web HMI přijímá pro zápis do slotů heslo správce. K dispozici u firmwaru s podporou rozšířené konfigurace jednotky.
 - **Force Outputs to Safe State on STOP / Fault:** ve výchozím stavu zapnuto. Když se program zastaví, PLC vypne digitální výstupy a analogové výstupy nastaví na `0`. Výstupy RUN, FAULT a E-STOP fungují dál.
 
-> **Pozor na Access Password.** MaraFlow neumí heslo z PLC přečíst. Pole ukazuje `admin` nebo heslo zadané dříve v této relaci. **Write to Unit** vždy zapíše to, co je v poli, takže při každém zápisu musí pole obsahovat platné heslo. Prázdné pole heslo odstraní a nahrát program pak může kdokoli. Po změně hesla se nové heslo zadá také jako **PLC Password** v Communication Settings.
+> **Zacházení s heslem.** MaraFlow neumí heslo ani operátorský PIN z PLC přečíst. Pokud pole **Access Password** zůstane prázdné, při kliknutí na **Write to Unit** se uložené heslo nezmění. Po změně nebo vymazání hesla PLC odhlásí ostatní relace, zatímco aktivní konfigurační relace zůstane přihlášená, a MaraFlow si automaticky aktualizuje uložené heslo pro aktivní profil připojení.

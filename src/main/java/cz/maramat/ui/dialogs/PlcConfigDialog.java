@@ -7,6 +7,7 @@ import cz.maramat.model.MqttConfig;
 import cz.maramat.model.Page;
 import cz.maramat.model.Project;
 import cz.maramat.model.UnitConfig;
+import cz.maramat.model.UnitConfigExt;
 import cz.maramat.ui.AppFonts;
 import cz.maramat.ui.icons.VectorIcons;
 
@@ -46,6 +47,8 @@ public class PlcConfigDialog extends JDialog {
     private final Project project;
     private final Consumer<Page> onOpenPageCallback;
     private final MaraProtClient connectedClient;
+    private final MaraProtClient.PlcInfo unitInfo;
+    private final boolean supportsUnitConfigExt;
 
     // Unit Config fields
     private JComboBox<String> platformCombo;
@@ -55,7 +58,10 @@ public class PlcConfigDialog extends JDialog {
     private JTextField staticIpField;
     private JTextField subnetMaskField;
     private JTextField gatewayField;
+    private JTextField dnsServerField;
     private JTextField tcpPortField;
+    private JComboBox<UtcOffsetItem> utcOffsetCombo;
+    private JComboBox<UnitConfigExt.DstRule> dstRuleCombo;
     private JComboBox<String> runOutCombo;
     private JComboBox<String> faultOutCombo;
     private JComboBox<String> estopOutCombo;
@@ -68,9 +74,21 @@ public class PlcConfigDialog extends JDialog {
     private JComboBox<Integer> rs485BaudCombo;
     private JPasswordField accessPassField;
     private JCheckBox accessClearPassCheck;
+    private JPasswordField operatorPinField;
+    private JCheckBox operatorClearPinCheck;
+    private int initialUtcOffsetMin;
+    private UnitConfigExt.DstRule initialDstRule;
+    private String initialDnsServer;
     private JTable rulesTable;
     private JTable modbusTable;
     private JTable mqttTable;
+
+    private record UtcOffsetItem(int minutes) {
+        @Override
+        public String toString() {
+            return UnitConfigExt.formatUtcOffset(minutes);
+        }
+    }
 
     // E-Stop fields
     private JCheckBox eStopEnabledCheck;
@@ -122,6 +140,18 @@ public class PlcConfigDialog extends JDialog {
         this.project = project;
         this.onOpenPageCallback = onOpenPageCallback;
         this.connectedClient = connectedClient;
+        MaraProtClient.PlcInfo info = (connectedClient != null) ? connectedClient.getCachedInfo() : null;
+        if (connectedClient != null && info == null) {
+            try {
+                info = connectedClient.getInfo();
+                if (info.supportsUnitConfigExt()) {
+                    connectedClient.readUnitConfigExt(project.getUnitConfig().getExt());
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        this.unitInfo = info;
+        this.supportsUnitConfigExt = (connectedClient == null) || (info != null && info.supportsUnitConfigExt());
         for (EStopConfig.InputRule r : project.getEStopConfig().getInputRules()) {
             workingRules.add(r.copy());
         }
@@ -143,7 +173,10 @@ public class PlcConfigDialog extends JDialog {
 
         JTabbedPane tabs = new JTabbedPane();
         tabs.setFont(AppFonts.uiBold());
-        tabs.addTab("Unit Config", buildUnitConfigTab());
+        JScrollPane unitScroll = new JScrollPane(buildUnitConfigTab());
+        unitScroll.setBorder(null);
+        unitScroll.getVerticalScrollBar().setUnitIncrement(16);
+        tabs.addTab("Unit Config", unitScroll);
         tabs.addTab("Modbus Slave Map", buildModbusMapTab());
         tabs.addTab("MQTT Publisher", buildMqttTab());
         if (onOpenPageCallback != null) {
@@ -198,6 +231,11 @@ public class PlcConfigDialog extends JDialog {
 
     private JPanel buildUnitConfigTab() {
         UnitConfig ucfg = project.getUnitConfig();
+        UnitConfigExt ext = ucfg.getExt();
+        this.initialUtcOffsetMin = ext.getUtcOffsetMin();
+        this.initialDstRule = ext.getDstRule();
+        this.initialDnsServer = ext.getDnsServer();
+
         JPanel container = new JPanel(new GridBagLayout());
         container.setBorder(new EmptyBorder(4, 4, 4, 4));
         GridBagConstraints rootGc = new GridBagConstraints();
@@ -212,7 +250,7 @@ public class PlcConfigDialog extends JDialog {
         GridBagConstraints g1 = createGbc();
         platformCombo = new JComboBox<>(TARGET_PLATFORMS);
         platformCombo.setSelectedItem(project.getTargetPlatform());
-        unitNameField = new JTextField(ucfg.getUnitName(), 16);
+        unitNameField = createByteLimitedField(ucfg.getUnitName(), 16, 15);
         stationIdField = createDigitsOnlyField(String.valueOf(ucfg.getStationId()), 6);
         addRow(idPanel, g1, 0, "PLC Model:", platformCombo);
         addRow(idPanel, g1, 1, "Unit Name:", unitNameField);
@@ -229,6 +267,9 @@ public class PlcConfigDialog extends JDialog {
         staticIpField = new JTextField(ucfg.getStaticIp(), 16);
         subnetMaskField = new JTextField(ucfg.getSubnetMask(), 16);
         gatewayField = new JTextField(ucfg.getGateway(), 16);
+        dnsServerField = new JTextField(ext.getDnsServer(), 16);
+        dnsServerField.putClientProperty("JTextField.placeholderText", "Automatic (0.0.0.0)");
+        dnsServerField.setToolTipText("Leave empty for automatic DNS (DHCP or gateway / 1.1.1.1), or enter an IPv4 address.");
         tcpPortField = createDigitsOnlyField(String.valueOf(ucfg.getTcpPort()), 8);
         Runnable syncIpEnabled = () -> {
             boolean isStatic = ipModeCombo.getSelectedItem() == UnitConfig.IpMode.STATIC;
@@ -242,17 +283,47 @@ public class PlcConfigDialog extends JDialog {
         addRow(netPanel, g2, 1, "Static IPv4:", staticIpField);
         addRow(netPanel, g2, 2, "Subnet Mask:", subnetMaskField);
         addRow(netPanel, g2, 3, "Gateway:", gatewayField);
-        addRow(netPanel, g2, 4, "MaraProt TCP Port:", tcpPortField);
+        int netRow = 4;
+        if (supportsUnitConfigExt) {
+            addRow(netPanel, g2, netRow++, "DNS Server:", dnsServerField);
+        }
+        addRow(netPanel, g2, netRow++, "MaraProt TCP Port:", tcpPortField);
         ntpEnabledCheck = new JCheckBox("Enable NTP Clock Sync", ucfg.isNtpEnabled());
-        ntpServerField = new JTextField(ucfg.getNtpServer(), 18);
+        ntpServerField = createByteLimitedField(ucfg.getNtpServer(), 18, 31);
         ntpServerField.setEnabled(ucfg.isNtpEnabled());
         ntpEnabledCheck.addActionListener(e -> ntpServerField.setEnabled(ntpEnabledCheck.isSelected()));
         g2.gridx = 0;
-        g2.gridy = 5;
+        g2.gridy = netRow++;
         g2.gridwidth = 2;
         netPanel.add(ntpEnabledCheck, g2);
         g2.gridwidth = 1;
-        addRow(netPanel, g2, 6, "NTP Server:", ntpServerField);
+        addRow(netPanel, g2, netRow++, "NTP Server:", ntpServerField);
+
+        utcOffsetCombo = new JComboBox<>();
+        UtcOffsetItem selectedTz = null;
+        for (int m = UnitConfigExt.MIN_UTC_OFFSET_MIN; m <= UnitConfigExt.MAX_UTC_OFFSET_MIN; m += 15) {
+            UtcOffsetItem item = new UtcOffsetItem(m);
+            utcOffsetCombo.addItem(item);
+            if (m == ext.getUtcOffsetMin()) {
+                selectedTz = item;
+            }
+        }
+        if (selectedTz == null) {
+            selectedTz = new UtcOffsetItem(ext.getUtcOffsetMin());
+            utcOffsetCombo.addItem(selectedTz);
+        }
+        utcOffsetCombo.setSelectedItem(selectedTz);
+        utcOffsetCombo.setToolTipText("Standard time UTC offset used by the WeeklySchedule block (hardware RTC stays UTC).");
+
+        dstRuleCombo = new JComboBox<>(UnitConfigExt.DstRule.values());
+        dstRuleCombo.setSelectedItem(ext.getDstRule());
+        dstRuleCombo.setToolTipText("Daylight saving rule applied on top of the UTC offset for WeeklySchedule.");
+
+        if (supportsUnitConfigExt) {
+            addRow(netPanel, g2, netRow++, "Time Zone (UTC):", utcOffsetCombo);
+            addRow(netPanel, g2, netRow++, "Daylight Saving:", dstRuleCombo);
+        }
+
         rootGc.gridy = 1;
         container.add(netPanel, rootGc);
 
@@ -286,10 +357,32 @@ public class PlcConfigDialog extends JDialog {
         bootModeCombo.setSelectedItem(ucfg.getBootMode());
         safeOutputsCheck = new JCheckBox("Force Outputs to Safe State on STOP / Fault", ucfg.isSafeOutputsOnStop());
         watchdogCheck = new JCheckBox("Enable Hardware Watchdog", ucfg.isWatchdogEnabled());
-        accessPassField = new JPasswordField(14);
+
+        int maxPwBytes = supportsUnitConfigExt ? UnitConfigExt.MAX_PASSWORD_BYTES : UnitConfigExt.LEGACY_MAX_PASSWORD_BYTES;
+        accessPassField = createByteLimitedPasswordField(14, maxPwBytes);
         accessPassField.putClientProperty("JTextField.placeholderText", "Leave blank to keep current");
-        accessPassField.setToolTipText("Leave blank to keep the PLC's current password. Up to 10 UTF-8 bytes.");
+        accessPassField.setToolTipText("Leave blank to keep the PLC's current password. Up to " + maxPwBytes + " UTF-8 bytes.");
         accessClearPassCheck = new JCheckBox("Clear password (disable auth)");
+        if (connectedClient != null && unitInfo != null && unitInfo.transportKind() != MaraProtClient.TRANSPORT_USB_CDC) {
+            accessClearPassCheck.setEnabled(false);
+            accessClearPassCheck.setToolTipText("Clearing the admin password is only allowed when connected over USB CDC.");
+        }
+        accessClearPassCheck.addActionListener(e -> {
+            boolean clear = accessClearPassCheck.isSelected();
+            accessPassField.setEnabled(!clear);
+            if (clear) accessPassField.setText("");
+        });
+
+        operatorPinField = createByteLimitedPasswordField(14, UnitConfigExt.MAX_PIN_BYTES);
+        operatorPinField.putClientProperty("JTextField.placeholderText",
+                ext.isOperatorPinSetOnUnit() ? "PIN set (leave blank to keep)" : "Optional (not set)");
+        operatorPinField.setToolTipText("Optional Web HMI operator PIN for slot writes (up to 16 UTF-8 bytes).");
+        operatorClearPinCheck = new JCheckBox("Clear PIN");
+        operatorClearPinCheck.addActionListener(e -> {
+            boolean clear = operatorClearPinCheck.isSelected();
+            operatorPinField.setEnabled(!clear);
+            if (clear) operatorPinField.setText("");
+        });
 
         addRow(ioPanel, g3, 0, "RUN Output:", runOutCombo);
         addRow(ioPanel, g3, 1, "FAULT Output:", faultOutCombo);
@@ -298,13 +391,28 @@ public class PlcConfigDialog extends JDialog {
         JPanel pwRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
         pwRow.add(accessPassField);
         pwRow.add(accessClearPassCheck);
-        addRow(ioPanel, g3, 4, "Access Password:", pwRow);
+        int ioRow = 4;
+        addRow(ioPanel, g3, ioRow++, "Access Password:", pwRow);
+
+        if (!supportsUnitConfigExt) {
+            JLabel fwNote = new JLabel("<html><i>PLC firmware update required for longer passwords (up to 32 bytes), operator PIN, DNS, and time zone settings.</i></html>");
+            g3.gridx = 1;
+            g3.gridy = ioRow++;
+            g3.gridwidth = 1;
+            g3.weightx = 1.0;
+            ioPanel.add(fwNote, g3);
+        } else {
+            JPanel pinRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+            pinRow.add(operatorPinField);
+            pinRow.add(operatorClearPinCheck);
+            addRow(ioPanel, g3, ioRow++, "Web HMI Operator PIN:", pinRow);
+        }
 
         g3.gridx = 0;
-        g3.gridy = 5;
+        g3.gridy = ioRow++;
         g3.gridwidth = 2;
         ioPanel.add(safeOutputsCheck, g3);
-        g3.gridy = 6;
+        g3.gridy = ioRow;
         ioPanel.add(watchdogCheck, g3);
 
         rootGc.gridy = 3;
@@ -498,17 +606,53 @@ public class PlcConfigDialog extends JDialog {
             ucfg.setRs485BaudRate(b);
         }
         String typedAccessPw = new String(accessPassField.getPassword());
-        if (!typedAccessPw.isEmpty()) {
-            ucfg.setAccessPassword(typedAccessPw);
-            ucfg.setPasswordChangeRequested(true);
-            ucfg.setClearPasswordRequested(false);
-        } else if (accessClearPassCheck.isSelected()) {
-            ucfg.setAccessPassword("");
-            ucfg.setPasswordChangeRequested(true);
-            ucfg.setClearPasswordRequested(true);
+        UnitConfigExt ext = ucfg.getExt();
+        ext.clearPendingChanges();
+
+        if (supportsUnitConfigExt) {
+            int selOffset = (utcOffsetCombo.getSelectedItem() instanceof UtcOffsetItem item)
+                    ? item.minutes()
+                    : initialUtcOffsetMin;
+            UnitConfigExt.DstRule selDst = (UnitConfigExt.DstRule) dstRuleCombo.getSelectedItem();
+            if (selDst == null) selDst = UnitConfigExt.DstRule.NONE;
+            if (selOffset != initialUtcOffsetMin || selDst != initialDstRule) {
+                ext.requestTimeZoneChange(selOffset, selDst);
+            } else {
+                ext.setUtcOffsetMin(selOffset);
+                ext.setDstRule(selDst);
+            }
+
+            String dns = dnsServerField.getText().trim();
+            if ("0.0.0.0".equals(dns)) dns = "";
+            if (!dns.equals(initialDnsServer)) {
+                ext.requestDnsChange(dns);
+            } else {
+                ext.setDnsServer(dns);
+            }
+
+            String typedPin = new String(operatorPinField.getPassword());
+            if (operatorClearPinCheck.isSelected()) {
+                ext.requestOperatorPinChange("");
+            } else if (!typedPin.isEmpty()) {
+                ext.requestOperatorPinChange(typedPin);
+            }
+
+            if (connectedClient != null) {
+                // Extended firmware uses 0x5A for passwords (up to 32 bytes) so 0x52 does not truncate them to 10 bytes.
+                ucfg.setPasswordChangeRequested(false);
+                ucfg.setClearPasswordRequested(false);
+                if (!typedAccessPw.isEmpty()) {
+                    ucfg.setAccessPassword(typedAccessPw);
+                    ext.requestAdminPasswordChange(typedAccessPw);
+                } else if (accessClearPassCheck.isSelected()) {
+                    ucfg.setAccessPassword("");
+                    ext.requestAdminPasswordChange("");
+                }
+            } else {
+                applyLegacyPasswordRequest(ucfg, typedAccessPw);
+            }
         } else {
-            ucfg.setPasswordChangeRequested(false);
-            ucfg.setClearPasswordRequested(false);
+            applyLegacyPasswordRequest(ucfg, typedAccessPw);
         }
 
         EStopConfig cfg = project.getEStopConfig();
@@ -556,14 +700,82 @@ public class PlcConfigDialog extends JDialog {
         }
     }
 
+    private void applyLegacyPasswordRequest(UnitConfig ucfg, String typedAccessPw) {
+        if (!typedAccessPw.isEmpty()) {
+            ucfg.setAccessPassword(typedAccessPw);
+            ucfg.setPasswordChangeRequested(true);
+            ucfg.setClearPasswordRequested(false);
+        } else if (accessClearPassCheck.isSelected()) {
+            ucfg.setAccessPassword("");
+            ucfg.setPasswordChangeRequested(true);
+            ucfg.setClearPasswordRequested(true);
+        } else {
+            ucfg.setPasswordChangeRequested(false);
+            ucfg.setClearPasswordRequested(false);
+        }
+    }
+
+    private boolean validateUnitConfigInputs() {
+        int stId = parseIntOrDefault(stationIdField.getText(), -1);
+        if (stId < 1 || stId > 247) {
+            JOptionPane.showMessageDialog(this, "Station ID must be between 1 and 247.",
+                    "Invalid Unit Config", JOptionPane.ERROR_MESSAGE);
+            stationIdField.requestFocusInWindow();
+            return false;
+        }
+        int port = parseIntOrDefault(tcpPortField.getText(), -1);
+        if (port < 1 || port > 65535) {
+            JOptionPane.showMessageDialog(this, "MaraProt TCP Port must be between 1 and 65535.",
+                    "Invalid Unit Config", JOptionPane.ERROR_MESSAGE);
+            tcpPortField.requestFocusInWindow();
+            return false;
+        }
+        if (ipModeCombo.getSelectedItem() == UnitConfig.IpMode.STATIC) {
+            String netErr = UnitConfigExt.validateStaticNetwork(
+                    staticIpField.getText(), subnetMaskField.getText(), gatewayField.getText());
+            if (netErr != null) {
+                JOptionPane.showMessageDialog(this, netErr,
+                        "Invalid Network Configuration", JOptionPane.ERROR_MESSAGE);
+                staticIpField.requestFocusInWindow();
+                return false;
+            }
+        }
+        if (supportsUnitConfigExt) {
+            String dnsErr = UnitConfigExt.validateDnsServer(dnsServerField.getText());
+            if (dnsErr != null) {
+                JOptionPane.showMessageDialog(this, dnsErr,
+                        "Invalid DNS Server", JOptionPane.ERROR_MESSAGE);
+                dnsServerField.requestFocusInWindow();
+                return false;
+            }
+        }
+        return true;
+    }
+
     private void applyAndClose() {
         stopTableEditing(rulesTable);
         stopTableEditing(modbusTable);
         stopTableEditing(mqttTable);
+        if (!validateUnitConfigInputs()) {
+            return;
+        }
+        String typedAccessPw = new String(accessPassField.getPassword());
+        boolean pwChanged = !typedAccessPw.isEmpty() || accessClearPassCheck.isSelected();
+        String effectiveNewPw = accessClearPassCheck.isSelected() ? "" : typedAccessPw;
+
         applyChangesToProject();
         if (connectedClient != null) {
             try {
                 connectedClient.writeUnitConfig(project.getUnitConfig());
+                if (supportsUnitConfigExt && project.getUnitConfig().getExt().getPendingSetFlags() != 0) {
+                    connectedClient.writeUnitConfigExt(project.getUnitConfig().getExt());
+                }
+                if (pwChanged) {
+                    String storedPw = supportsUnitConfigExt
+                            ? MqttConfig.truncateUtf8(effectiveNewPw, UnitConfigExt.MAX_PASSWORD_BYTES)
+                            : MqttConfig.truncateUtf8(effectiveNewPw, UnitConfigExt.LEGACY_MAX_PASSWORD_BYTES);
+                    CommunicationDialog.setConfiguredPassword(storedPw);
+                }
                 connectedClient.writeModbusMap(project.getUnitConfig(), project);
                 writeMqttToUnit();
             } catch (Exception ex) {
@@ -997,7 +1209,19 @@ public class PlcConfigDialog extends JDialog {
     /** Text field that refuses input beyond a UTF-8 byte budget (the firmware's fixed field size). */
     private static JTextField createByteLimitedField(String initial, int cols, int maxBytes) {
         JTextField tf = new JTextField(initial, cols);
-        ((AbstractDocument) tf.getDocument()).setDocumentFilter(new DocumentFilter() {
+        installByteLimitFilter(tf, maxBytes);
+        return tf;
+    }
+
+    /** Password field that refuses input beyond a UTF-8 byte budget (the firmware's fixed field size). */
+    private static JPasswordField createByteLimitedPasswordField(int cols, int maxBytes) {
+        JPasswordField pf = new JPasswordField(cols);
+        installByteLimitFilter(pf, maxBytes);
+        return pf;
+    }
+
+    private static void installByteLimitFilter(javax.swing.text.JTextComponent tc, int maxBytes) {
+        ((AbstractDocument) tc.getDocument()).setDocumentFilter(new DocumentFilter() {
             private boolean fits(FilterBypass fb, int offset, int removeLen, String text) throws BadLocationException {
                 String cur = fb.getDocument().getText(0, fb.getDocument().getLength());
                 String next = cur.substring(0, offset) + (text == null ? "" : text) + cur.substring(offset + removeLen);
@@ -1014,7 +1238,6 @@ public class PlcConfigDialog extends JDialog {
                 if (fits(fb, offset, length, text)) super.replace(fb, offset, length, text, attrs);
             }
         });
-        return tf;
     }
 
     private final class MqttMapTableModel extends AbstractTableModel {

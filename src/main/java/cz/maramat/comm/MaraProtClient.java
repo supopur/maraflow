@@ -1,12 +1,19 @@
 package cz.maramat.comm;
 
+import cz.maramat.model.MqttConfig;
+import cz.maramat.model.UnitConfigExt;
 import cz.maramat.vm.NativeMaraVm;
 
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 import java.io.Closeable;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
+import java.security.MessageDigest;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.function.IntConsumer;
@@ -20,8 +27,29 @@ public final class MaraProtClient implements Closeable {
     public static final int FLAG_RESPONSE = 0x01;
     public static final int FLAG_ERROR = 0x02;
     public static final int FLAG_ENCRYPTED = 0x04;
+    public static final int FLAG_MAC = 0x08;
     public static final int HEADER_BYTES = 10;
     public static final int CRC_BYTES = 2;
+    public static final int MAX_PAYLOAD_BYTES = 520;
+    public static final int V2_CTR_BYTES = 4;
+    public static final int V2_TAG_BYTES = 16;
+    public static final int V2_OVERHEAD_BYTES = V2_CTR_BYTES + V2_TAG_BYTES;
+    public static final int V2_MAX_PLAINTEXT_BYTES = MAX_PAYLOAD_BYTES - V2_OVERHEAD_BYTES;
+    public static final int V2_FRAMING_LEGACY = 0;
+    public static final int V2_FRAMING_V2 = 1;
+    public static final int CRYPT_DIR_REQ = 0x01;
+    public static final int CRYPT_DIR_RESP = 0x02;
+
+    public static final int CAP_MAC_FRAMING = 0x00000001;
+    public static final int CAP_UNIT_CFG_EXT = 0x00000002;
+    public static final int CAP_HTTP_ADMIN = 0x00000004;
+
+    public static final int TRANSPORT_USB_CDC = 0;
+    public static final int TRANSPORT_TCP_IP = 1;
+    public static final int TRANSPORT_RS485 = 2;
+
+    private static final byte[] LABEL_MAC_V2 = "MaraProt mac v2".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] LABEL_ENC_V2 = "MaraProt enc v2".getBytes(StandardCharsets.US_ASCII);
 
     public static final int OP_PING = 0x01;
     public static final int OP_GET_INFO = 0x02;
@@ -47,6 +75,8 @@ public final class MaraProtClient implements Closeable {
     public static final int OP_MQTT_CONFIG_SET = 0x56;
     public static final int OP_MQTT_MAP_GET = 0x57;
     public static final int OP_MQTT_MAP_SET = 0x58;
+    public static final int OP_UNIT_CONFIG_EXT_GET = 0x59;
+    public static final int OP_UNIT_CONFIG_EXT_SET = 0x5A;
     public static final int OP_FW_ENTER_ROM_DFU = 0xF3;
 
     public static final int CTRL_STOP = 0;
@@ -57,8 +87,26 @@ public final class MaraProtClient implements Closeable {
 
     public record PlcInfo(
             int protoVersion, int modelId, int fwVersion, int transportKind,
-            int maxMtuBytes, int vmState, int activeProgCrc32, int projectHash, String modelName
-    ) {}
+            int maxMtuBytes, int vmState, int activeProgCrc32, int projectHash, String modelName,
+            int capabilities
+    ) {
+        public PlcInfo(int protoVersion, int modelId, int fwVersion, int transportKind,
+                       int maxMtuBytes, int vmState, int activeProgCrc32, int projectHash, String modelName) {
+            this(protoVersion, modelId, fwVersion, transportKind, maxMtuBytes, vmState, activeProgCrc32, projectHash, modelName, 0);
+        }
+
+        public boolean supportsMacFraming() {
+            return (capabilities & CAP_MAC_FRAMING) != 0;
+        }
+
+        public boolean supportsUnitConfigExt() {
+            return (capabilities & CAP_UNIT_CFG_EXT) != 0;
+        }
+
+        public boolean supportsHttpAdmin() {
+            return (capabilities & CAP_HTTP_ADMIN) != 0;
+        }
+    }
 
     public record VmStatus(
             int runState, boolean estopActive, int estopMask, long scanCount,
@@ -72,8 +120,14 @@ public final class MaraProtClient implements Closeable {
     private final MaraTransport transport;
     private final int stationId;
     private int nextSeqId = 1;
+    private PlcInfo lastInfo;
     private byte[] sessionKey;
     private boolean encryptEnabled = false;
+    private byte[] v2MacKey;
+    private byte[] v2EncKey;
+    private boolean v2Active = false;
+    private long v2NextCtr = 1L;
+    private String lastAuthPassword;
 
     public MaraProtClient(MaraTransport transport, int stationId) {
         this.transport = transport;
@@ -82,12 +136,53 @@ public final class MaraProtClient implements Closeable {
 
     public void connect() throws IOException {
         transport.open();
+        this.lastInfo = null;
         this.sessionKey = null;
         this.encryptEnabled = false;
+        this.v2MacKey = null;
+        this.v2EncKey = null;
+        this.v2Active = false;
+        this.v2NextCtr = 1L;
+        this.lastAuthPassword = null;
+    }
+
+    public synchronized PlcInfo getCachedInfo() {
+        return lastInfo;
+    }
+
+    public synchronized boolean isV2Active() {
+        return v2Active;
+    }
+
+    public synchronized long getV2NextCtr() {
+        return v2NextCtr;
+    }
+
+    synchronized void setV2NextCtrForTest(long ctr) {
+        this.v2NextCtr = ctr;
+    }
+
+    public synchronized void updateStoredPassword(String password) {
+        if (this.lastAuthPassword != null) {
+            this.lastAuthPassword = (password == null) ? "" : password;
+        }
+    }
+
+    public synchronized int maxPlaintextBytes() {
+        int mtu = (lastInfo != null && lastInfo.maxMtuBytes() > 0)
+                ? Math.min(lastInfo.maxMtuBytes(), MAX_PAYLOAD_BYTES)
+                : MAX_PAYLOAD_BYTES;
+        if (v2Active) {
+            return Math.max(0, Math.min(mtu, MAX_PAYLOAD_BYTES) - V2_OVERHEAD_BYTES);
+        }
+        return mtu;
     }
 
     public synchronized void authenticate(String password) throws IOException {
-        byte[] chalResp = transceive(OP_AUTH_CHALLENGE, new byte[0], 1000, false);
+        if (lastInfo == null) {
+            getInfo();
+        }
+        byte[] chalResp = transceive(OP_AUTH_CHALLENGE, new byte[0], 1000, false, false);
         if (chalResp.length < 17) {
             throw new IOException("Invalid AUTH_CHALLENGE response");
         }
@@ -97,18 +192,45 @@ public final class MaraProtClient implements Closeable {
         if (!authRequired) {
             this.sessionKey = null;
             this.encryptEnabled = false;
+            this.v2MacKey = null;
+            this.v2EncKey = null;
+            this.v2Active = false;
+            this.v2NextCtr = 1L;
+            this.lastAuthPassword = null;
             return;
         }
         String pw = (password == null) ? "" : password;
         byte[] pwBytes = pw.getBytes(StandardCharsets.UTF_8);
         byte[] key = sha256Two(pwBytes, challenge);
         byte[] proof = sha256Two(key, challenge);
-        byte[] verifyResp = transceive(OP_AUTH_VERIFY, proof, 1000, false);
+        boolean requestV2 = (lastInfo != null && lastInfo.supportsMacFraming());
+        byte[] verifyReq;
+        if (requestV2) {
+            verifyReq = new byte[33];
+            System.arraycopy(proof, 0, verifyReq, 0, 32);
+            verifyReq[32] = (byte) V2_FRAMING_V2;
+        } else {
+            verifyReq = proof;
+        }
+        byte[] verifyResp = transceive(OP_AUTH_VERIFY, verifyReq, 1000, false, false);
         if (verifyResp.length < 1 || verifyResp[0] == 0) {
             throw new IOException("Authentication rejected by PLC");
         }
         this.sessionKey = key;
-        this.encryptEnabled = true;
+        this.lastAuthPassword = pw;
+        if (requestV2 && verifyResp.length >= 2 && (verifyResp[1] & 0xFF) == V2_FRAMING_V2) {
+            this.v2MacKey = deriveMacKeyV2(key);
+            this.v2EncKey = deriveEncKeyV2(key);
+            this.v2Active = true;
+            this.encryptEnabled = false;
+            this.v2NextCtr = 1L;
+        } else {
+            this.v2MacKey = null;
+            this.v2EncKey = null;
+            this.v2Active = false;
+            this.encryptEnabled = true;
+            this.v2NextCtr = 1L;
+        }
     }
 
     @Override
@@ -138,7 +260,10 @@ public final class MaraProtClient implements Closeable {
         int nameLen = 0;
         while (nameLen < 24 && resp[20 + nameLen] != 0) nameLen++;
         String modelName = new String(resp, 20, nameLen, StandardCharsets.US_ASCII);
-        return new PlcInfo(protoVer, modelId, fwVer, trKind, maxMtu, vmState, progCrc, projHash, modelName);
+        int capabilities = (resp.length >= 48) ? bb.getInt(44) : 0;
+        PlcInfo info = new PlcInfo(protoVer, modelId, fwVer, trKind, maxMtu, vmState, progCrc, projHash, modelName, capabilities);
+        this.lastInfo = info;
+        return info;
     }
 
     public synchronized VmStatus getVmStatus() throws IOException {
@@ -203,7 +328,11 @@ public final class MaraProtClient implements Closeable {
 
     public synchronized int watchSubscribe(int[] slotIds) throws IOException {
         final int maxTotalSlots = 256; // firmware PROT_MAX_WATCH_SLOTS
-        final int maxSlotsPerChunk = 250; // 3 + 250*2 = 503 B <= 520 B PROT_MAX_PAYLOAD_BYTES
+        int maxPlain = maxPlaintextBytes();
+        int maxSlotsPerChunk = Math.max(1, (maxPlain - 3) / 2);
+        if (!v2Active) {
+            maxSlotsPerChunk = Math.min(250, maxSlotsPerChunk); // legacy 3 + 250*2 = 503 B <= 520 B
+        }
         int total = Math.min(slotIds.length, maxTotalSlots);
         int epoch = 1;
         int offset = 0;
@@ -220,6 +349,49 @@ public final class MaraProtClient implements Closeable {
             offset += count;
         } while (offset < total);
         return epoch;
+    }
+
+    /** Reads arbitrary VM slots in chunks sized to stay within the active framing plaintext limit. */
+    public synchronized Map<Integer, byte[]> readSlotBatch(int[] slotIds) throws IOException {
+        Map<Integer, byte[]> result = new LinkedHashMap<>();
+        if (slotIds == null || slotIds.length == 0) {
+            return result;
+        }
+        int maxPlain = maxPlaintextBytes();
+        int maxReqSlots = Math.max(1, (maxPlain - 2) / 2);
+        int offset = 0;
+        while (offset < slotIds.length) {
+            int count = Math.min(maxReqSlots, slotIds.length - offset);
+            ByteBuffer req = ByteBuffer.allocate(2 + (count * 2)).order(ByteOrder.LITTLE_ENDIAN);
+            req.putShort((short) count);
+            for (int i = 0; i < count; i++) {
+                req.putShort((short) slotIds[offset + i]);
+            }
+            byte[] resp = transceive(OP_SLOT_READ_BATCH, req.array(), 1000);
+            if (resp.length < 2) {
+                throw new IOException("Invalid SLOT_READ_BATCH response");
+            }
+            ByteBuffer bb = ByteBuffer.wrap(resp).order(ByteOrder.LITTLE_ENDIAN);
+            int emitted = bb.getShort(0) & 0xFFFF;
+            int pos = 2;
+            int parsed = 0;
+            for (int i = 0; i < emitted && pos + 2 <= resp.length; i++) {
+                int slotId = bb.getShort(pos) & 0xFFFF;
+                pos += 2;
+                int sz = NativeMaraVm.getSlotSize(slotId);
+                if (sz <= 0 || pos + sz > resp.length) break;
+                byte[] val = new byte[sz];
+                System.arraycopy(resp, pos, val, 0, sz);
+                result.put(slotId, val);
+                pos += sz;
+                parsed++;
+            }
+            if (parsed == 0) {
+                break;
+            }
+            offset += parsed;
+        }
+        return result;
     }
 
     public synchronized WatchUpdate watchPoll(int ackEpoch) throws IOException {
@@ -346,6 +518,50 @@ public final class MaraProtClient implements Closeable {
         byte[] ntpBytes = cfg.getNtpServer().getBytes(StandardCharsets.UTF_8);
         System.arraycopy(ntpBytes, 0, req, 51, Math.min(ntpBytes.length, 31));
         transceive(OP_UNIT_CONFIG_SET, req, 1500);
+        if (cfg.isPasswordChangeRequested()) {
+            String newPw = (cfg.isClearPasswordRequested() || cfg.getAccessPassword() == null || cfg.getAccessPassword().isEmpty())
+                    ? ""
+                    : MqttConfig.truncateUtf8(cfg.getAccessPassword(), UnitConfigExt.LEGACY_MAX_PASSWORD_BYTES);
+            updateStoredPassword(newPw);
+        }
+        Arrays.fill(req, (byte) 0);
+    }
+
+    /** Reads extended unit configuration (opcode 0x59, 64-byte layout). */
+    public synchronized void readUnitConfigExt(UnitConfigExt ext) throws IOException {
+        byte[] resp = transceive(OP_UNIT_CONFIG_EXT_GET, new byte[0], 1500);
+        if (resp.length < UnitConfigExt.WIRE_BYTES) {
+            throw new IOException("Invalid UNIT_CONFIG_EXT_GET response");
+        }
+        try {
+            ext.decodeGetResponse(resp);
+        } catch (IllegalArgumentException ex) {
+            throw new IOException(ex.getMessage(), ex);
+        }
+    }
+
+    /** Writes changed extended unit configuration fields (opcode 0x5A, 64-byte layout). */
+    public synchronized void writeUnitConfigExt(UnitConfigExt ext) throws IOException {
+        if (ext == null || ext.getPendingSetFlags() == 0) {
+            return;
+        }
+        byte[] req = ext.encodeSetRequest();
+        try {
+            transceive(OP_UNIT_CONFIG_EXT_SET, req, 1500);
+        } finally {
+            Arrays.fill(req, (byte) 0);
+        }
+        int flags = ext.getPendingSetFlags();
+        if ((flags & UnitConfigExt.FLAG_SET_PW) != 0) {
+            String newPw = ext.getPendingAdminPassword() == null ? "" : ext.getPendingAdminPassword();
+            ext.setAdminPasswordSetOnUnit(!newPw.isEmpty());
+            updateStoredPassword(newPw);
+        }
+        if ((flags & UnitConfigExt.FLAG_SET_PIN) != 0) {
+            String newPin = ext.getPendingOperatorPin() == null ? "" : ext.getPendingOperatorPin();
+            ext.setOperatorPinSetOnUnit(!newPin.isEmpty());
+        }
+        ext.clearPendingChanges();
     }
 
     public synchronized void readModbusMap(cz.maramat.model.UnitConfig cfg) throws IOException {
@@ -669,23 +885,57 @@ public final class MaraProtClient implements Closeable {
         return frame;
     }
 
-    private byte[] transceive(int opcode, byte[] payload, int timeoutMs) throws IOException {
-        return transceive(opcode, payload, timeoutMs, encryptEnabled);
+    private static boolean isV2PlaintextExempt(int opcode) {
+        int op = opcode & 0xFF;
+        return op == OP_PING || op == OP_GET_INFO || op == OP_AUTH_CHALLENGE || op == OP_AUTH_VERIFY;
     }
 
-    private byte[] transceive(int opcode, byte[] payload, int timeoutMs, boolean useEncrypt) throws IOException {
+    private byte[] transceive(int opcode, byte[] payload, int timeoutMs) throws IOException {
+        boolean exempt = isV2PlaintextExempt(opcode);
+        boolean useV2 = v2Active && !exempt;
+        boolean useLegacyEncrypt = !v2Active && encryptEnabled && !exempt;
+        return transceive(opcode, payload, timeoutMs, useLegacyEncrypt, useV2);
+    }
+
+    private byte[] transceive(int opcode, byte[] payload, int timeoutMs, boolean useLegacyEncrypt, boolean useV2) throws IOException {
+        if (useV2 && v2NextCtr >= 0xFFFFFFFFL) {
+            if (lastAuthPassword == null) {
+                throw new IOException("MaraProt v2 counter reached 0xFFFFFFFF; re-authentication required");
+            }
+            authenticate(lastAuthPassword);
+            // Re-evaluate framing mode after re-authentication
+            useV2 = v2Active && !isV2PlaintextExempt(opcode);
+            useLegacyEncrypt = !v2Active && encryptEnabled && !isV2PlaintextExempt(opcode);
+        }
+
         int seqId = nextSeqId++;
         if (nextSeqId > 0xFFFF) nextSeqId = 1;
-        byte[] wirePayload = payload;
-        int verFlags = VERSION_1;
-        if (useEncrypt && sessionKey != null) {
-            wirePayload = (payload == null) ? new byte[0] : payload.clone();
-            if (wirePayload.length > 0) {
-                cryptPayload(sessionKey, seqId, 0x01, wirePayload);
+
+        long reqCtr = 0L;
+        byte[] txFrame;
+        if (useV2) {
+            if (v2MacKey == null || v2EncKey == null) {
+                throw new IOException("MaraProt v2 keys not initialized");
             }
-            verFlags |= FLAG_ENCRYPTED;
+            byte[] plain = (payload == null) ? new byte[0] : payload;
+            if (plain.length > V2_MAX_PLAINTEXT_BYTES) {
+                throw new IOException("MaraProt v2 plaintext exceeds " + V2_MAX_PLAINTEXT_BYTES + " bytes: " + plain.length);
+            }
+            reqCtr = v2NextCtr++;
+            txFrame = buildV2Frame(stationId, seqId, VERSION_1 | FLAG_MAC, opcode, 0, reqCtr, plain, v2EncKey, v2MacKey, CRYPT_DIR_REQ);
+        } else {
+            byte[] wirePayload = payload;
+            int verFlags = VERSION_1;
+            if (useLegacyEncrypt && sessionKey != null) {
+                wirePayload = (payload == null) ? new byte[0] : payload.clone();
+                if (wirePayload.length > 0) {
+                    cryptPayload(sessionKey, seqId, CRYPT_DIR_REQ, wirePayload);
+                }
+                verFlags |= FLAG_ENCRYPTED;
+            }
+            txFrame = encodeFrame(stationId, seqId, verFlags, opcode, wirePayload);
         }
-        transport.write(encodeFrame(stationId, seqId, verFlags, opcode, wirePayload));
+        transport.write(txFrame);
 
         int effectiveTimeoutMs = (transport instanceof MaraTransport.TcpTransport)
                 ? Math.max(timeoutMs, 5000)
@@ -738,27 +988,156 @@ public final class MaraProtClient implements Closeable {
                 continue;
             }
 
+            boolean rxIsMac = (rxVerFlags & FLAG_MAC) != 0;
+            boolean rxIsLegacyEnc = (rxVerFlags & FLAG_ENCRYPTED) != 0;
+            if (rxIsMac && rxIsLegacyEnc) {
+                throw new IOException("Invalid MaraProt response flags (both ENCRYPTED and MAC set)");
+            }
+
+            if (useV2) {
+                if (rxStatus != 0 && !rxIsMac) {
+                    throw buildStatusException(rxStatus, opcode);
+                }
+                if (!rxIsMac || rxLen < V2_OVERHEAD_BYTES) {
+                    throw new IOException("Expected MaraProt v2 authenticated response");
+                }
+                byte[] ctr4 = Arrays.copyOfRange(fullFrame, HEADER_BYTES, HEADER_BYTES + V2_CTR_BYTES);
+                long rxCtr = Integer.toUnsignedLong(ByteBuffer.wrap(ctr4).order(ByteOrder.LITTLE_ENDIAN).getInt());
+                if (rxCtr != reqCtr) {
+                    throw new IOException("MaraProt v2 counter mismatch: expected " + reqCtr + ", got " + rxCtr);
+                }
+                int cipherLen = rxLen - V2_OVERHEAD_BYTES;
+                byte[] cipher = Arrays.copyOfRange(fullFrame, HEADER_BYTES + V2_CTR_BYTES, HEADER_BYTES + V2_CTR_BYTES + cipherLen);
+                byte[] rxTag = Arrays.copyOfRange(fullFrame, HEADER_BYTES + V2_CTR_BYTES + cipherLen, HEADER_BYTES + rxLen);
+                byte[] expectedTag = computeTagV2(v2MacKey, CRYPT_DIR_RESP, hdr, ctr4, cipher);
+                if (!MessageDigest.isEqual(expectedTag, rxTag)) {
+                    throw new IOException("MaraProt v2 MAC verification failed");
+                }
+                if (cipherLen > 0) {
+                    cryptV2(v2EncKey, CRYPT_DIR_RESP, rxCtr, cipher);
+                }
+                if (rxStatus != 0) {
+                    throw buildStatusException(rxStatus, opcode);
+                }
+                return cipher;
+            }
+
+            if (rxIsMac) {
+                throw new IOException("Unexpected MaraProt v2 response for non-v2 request");
+            }
             if (rxStatus != 0) {
-                String errName = switch (rxStatus) {
-                    case 1 -> "ERR_CRC";
-                    case 2 -> "ERR_OPCODE";
-                    case 3 -> "ERR_PARAM";
-                    case 4 -> "ERR_BUSY";
-                    case 5 -> "ERR_STATE";
-                    case 6 -> "ERR_STORAGE (EEPROM write failed)";
-                    case 7 -> "ERR_AUTH (Authentication failed or required)";
-                    default -> "ERR_UNKNOWN";
-                };
-                throw new IOException("PLC returned MaraProt " + errName + " (status=" + rxStatus + ", op=0x" + Integer.toHexString(opcode) + ")");
+                throw buildStatusException(rxStatus, opcode);
             }
 
             byte[] respPayload = new byte[rxLen];
             if (rxLen > 0) System.arraycopy(fullFrame, HEADER_BYTES, respPayload, 0, rxLen);
-            if ((rxVerFlags & FLAG_ENCRYPTED) != 0 && sessionKey != null && rxLen > 0) {
-                cryptPayload(sessionKey, rxSeq, 0x02, respPayload);
+            if (rxIsLegacyEnc && sessionKey != null && rxLen > 0) {
+                cryptPayload(sessionKey, rxSeq, CRYPT_DIR_RESP, respPayload);
             }
             return respPayload;
         }
+    }
+
+    private static IOException buildStatusException(int rxStatus, int opcode) {
+        String errName = switch (rxStatus) {
+            case 1 -> "ERR_CRC";
+            case 2 -> "ERR_OPCODE";
+            case 3 -> "ERR_PARAM";
+            case 4 -> "ERR_BUSY";
+            case 5 -> "ERR_STATE";
+            case 6 -> "ERR_STORAGE (EEPROM write failed)";
+            case 7 -> "ERR_AUTH (Authentication failed or required)";
+            default -> "ERR_UNKNOWN";
+        };
+        return new IOException("PLC returned MaraProt " + errName + " (status=" + rxStatus + ", op=0x" + Integer.toHexString(opcode) + ")");
+    }
+
+    public static byte[] hmacSha256(byte[] key, byte[]... parts) throws IOException {
+        try {
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(key, "HmacSHA256"));
+            for (byte[] part : parts) {
+                if (part != null && part.length > 0) {
+                    mac.update(part);
+                }
+            }
+            return mac.doFinal();
+        } catch (GeneralSecurityException e) {
+            throw new IOException("HmacSHA256 unavailable", e);
+        }
+    }
+
+    public static byte[] deriveMacKeyV2(byte[] sessionKey) throws IOException {
+        return hmacSha256(sessionKey, LABEL_MAC_V2);
+    }
+
+    public static byte[] deriveEncKeyV2(byte[] sessionKey) throws IOException {
+        return hmacSha256(sessionKey, LABEL_ENC_V2);
+    }
+
+    public static void cryptV2(byte[] encKey, int dir, long ctr, byte[] data) throws IOException {
+        if (data == null || data.length == 0) return;
+        byte[] msg = new byte[7];
+        msg[0] = (byte) (dir & 0xFF);
+        msg[1] = (byte) (ctr & 0xFF);
+        msg[2] = (byte) ((ctr >>> 8) & 0xFF);
+        msg[3] = (byte) ((ctr >>> 16) & 0xFF);
+        msg[4] = (byte) ((ctr >>> 24) & 0xFF);
+        int off = 0;
+        int blk = 0;
+        while (off < data.length) {
+            msg[5] = (byte) (blk & 0xFF);
+            msg[6] = (byte) ((blk >>> 8) & 0xFF);
+            blk++;
+            byte[] ks = hmacSha256(encKey, msg);
+            for (int i = 0; i < 32 && off < data.length; i++, off++) {
+                data[off] ^= ks[i];
+            }
+        }
+    }
+
+    public static byte[] computeTagV2(byte[] macKey, int dir, byte[] hdr10, byte[] ctr4, byte[] cipher) throws IOException {
+        byte[] full = hmacSha256(macKey, new byte[]{(byte) (dir & 0xFF)}, hdr10, ctr4, cipher);
+        return Arrays.copyOf(full, V2_TAG_BYTES);
+    }
+
+    public static byte[] buildV2Frame(int stationId, int seqId, int verFlags, int opcode, int status,
+                                      long ctr, byte[] plaintext, byte[] encKey, byte[] macKey, int dir) throws IOException {
+        int plainLen = (plaintext != null) ? plaintext.length : 0;
+        int wireLen = V2_OVERHEAD_BYTES + plainLen;
+        byte[] cipher = (plainLen > 0) ? plaintext.clone() : new byte[0];
+        if (plainLen > 0) {
+            cryptV2(encKey, dir, ctr, cipher);
+        }
+        byte[] ctr4 = new byte[]{
+                (byte) (ctr & 0xFF),
+                (byte) ((ctr >>> 8) & 0xFF),
+                (byte) ((ctr >>> 16) & 0xFF),
+                (byte) ((ctr >>> 24) & 0xFF)
+        };
+        byte[] frame = new byte[HEADER_BYTES + wireLen + CRC_BYTES];
+        frame[0] = (byte) MAGIC_0;
+        frame[1] = (byte) MAGIC_1;
+        frame[2] = (byte) (verFlags & 0xFF);
+        frame[3] = (byte) (stationId & 0xFF);
+        frame[4] = (byte) (seqId & 0xFF);
+        frame[5] = (byte) ((seqId >>> 8) & 0xFF);
+        frame[6] = (byte) (opcode & 0xFF);
+        frame[7] = (byte) (status & 0xFF);
+        frame[8] = (byte) (wireLen & 0xFF);
+        frame[9] = (byte) ((wireLen >>> 8) & 0xFF);
+        byte[] hdr10 = Arrays.copyOf(frame, HEADER_BYTES);
+        byte[] tag = computeTagV2(macKey, dir, hdr10, ctr4, cipher);
+
+        System.arraycopy(ctr4, 0, frame, HEADER_BYTES, V2_CTR_BYTES);
+        if (plainLen > 0) {
+            System.arraycopy(cipher, 0, frame, HEADER_BYTES + V2_CTR_BYTES, plainLen);
+        }
+        System.arraycopy(tag, 0, frame, HEADER_BYTES + V2_CTR_BYTES + plainLen, V2_TAG_BYTES);
+        int crc = calcCrc16(frame, HEADER_BYTES + wireLen);
+        frame[HEADER_BYTES + wireLen] = (byte) (crc & 0xFF);
+        frame[HEADER_BYTES + wireLen + 1] = (byte) ((crc >>> 8) & 0xFF);
+        return frame;
     }
 
     public static byte[] sha256Two(byte[] a, byte[] b) throws IOException {

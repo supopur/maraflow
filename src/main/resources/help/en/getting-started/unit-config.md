@@ -1,6 +1,6 @@
 ---
 title: Unit Config
-tags: [unit-config, station-id, ethernet, dhcp, static-ip, rs485, password, boot, estop]
+tags: [unit-config, station-id, ethernet, dhcp, static-ip, dns, timezone, dst, rs485, password, pin, boot, estop]
 level: beginner
 see: [getting-started/upload, getting-started/rs485-and-modbus, getting-started/mqtt, blocks/Main.Safety.EStop]
 ---
@@ -39,8 +39,10 @@ A change of the IP address, the port, the baud rate or the station ID used for t
 These settings are used in Ethernet mode.
 
 - **IP Mode:** `Static IP` or `DHCP`. A new PLC uses `Static IP` with **Static IPv4** `192.168.1.77`, **Subnet Mask** `255.255.255.0` and **Gateway** `192.168.1.1`. With `DHCP` the network assigns the address, and the PLC is reached by its name, such as `duinos.local`.
+- **DNS Server:** optional IPv4 address for name resolution (such as MQTT broker host names or NTP servers). Leaving the field empty sets automatic DNS (`0.0.0.0`), which uses DHCP-supplied servers in `DHCP` mode or the gateway and `1.1.1.1` in `Static IP` mode. Available on firmware with extended unit configuration support.
 - **MaraProt TCP Port:** the port MaraFlow connects to, default `5020`.
-- **Enable NTP Clock Sync** and **NTP Server:** the PLC sets its clock from a time server. Off by default. The default server `pool.ntp.org` is on the internet, so the PLC needs a correct gateway and internet access.
+- **Enable NTP Clock Sync** and **NTP Server:** the PLC sets its clock from a time server. Off by default. The default server `pool.ntp.org` is on the internet, so the PLC needs a correct gateway, DNS and internet access.
+- **Time Zone (UTC)** and **Daylight Saving:** standard time offset from UTC (`-12:00` to `+14:00` in 15-minute steps, default `+01:00`) and daylight saving rule (`None` or `EU`). These settings affect the [WeeklySchedule](help:blocks/Main.Timers.WeeklySchedule) block; the hardware RTC itself always stays in UTC. Available on firmware with extended unit configuration support.
 
 ## RS-485 / Serial Bus Configuration
 
@@ -51,7 +53,8 @@ These settings are used in Ethernet mode.
 
 - **RUN Output**, **FAULT Output**, **E-STOP Output:** a digital output that the PLC switches on while the program runs, after a fault, or while the E-Stop is active. Default `None`.
 - **Power-On Boot Mode:** `Auto-Run` (default) starts the program after power-on. `Boot to STOP` keeps it stopped until the next upload.
-- **Access Password:** the password of the PLC, up to 10 characters. A new PLC has the password `admin`.
+- **Access Password:** the admin password of the PLC, up to 32 UTF-8 bytes on current firmware (up to 10 UTF-8 bytes on older firmware). A new PLC has the password `admin`. Leaving the field blank keeps the current password; **Clear password** removes it (allowed only over USB).
+- **Web HMI Operator PIN:** optional credential up to 16 UTF-8 bytes used by the Web HMI to authorize slot writes (`X-Hmi-Pin`) without granting admin rights. Leaving the field blank keeps the current PIN; **Clear PIN** removes it. When no operator PIN is set, the Web HMI accepts the admin password for slot writes. Available on firmware with extended unit configuration support.
 - **Force Outputs to Safe State on STOP / Fault:** on by default. When the program stops, the PLC switches off the digital outputs and sets the analog outputs to `0`. The RUN, FAULT and E-STOP outputs keep working.
 
-> **Careful with Access Password.** MaraFlow cannot read the password from the PLC. The field shows `admin`, or the text typed earlier in this session, and **Write to Unit** always writes what the field contains, so the password has to be typed in before each write. An empty field removes the password, so anyone can upload. After a change, the new password goes into **PLC Password** in Communication Settings.
+> **Password handling.** MaraFlow cannot read the password or operator PIN back from the PLC. Leaving **Access Password** blank preserves the stored password during **Write to Unit**. When the password is changed or cleared, the PLC logs out other sessions while keeping the active configuration session open, and MaraFlow updates its stored password for the active connection profile automatically.
