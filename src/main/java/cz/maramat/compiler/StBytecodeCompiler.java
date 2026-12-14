@@ -31,7 +31,7 @@ final class StBytecodeCompiler {
     }
 
     private enum Tok {
-        IDENT, NUMBER, ASSIGN, SEMI, COLON, COMMA, DOT, LPAREN, RPAREN,
+        IDENT, NUMBER, ASSIGN, OUTPUT_ASSIGN, SEMI, COLON, COMMA, DOT, DOTDOT, LPAREN, RPAREN,
         PLUS, MINUS, STAR, SLASH, POW, EQ, NEQ, LT, LTE, GT, GTE,
         IF, THEN, ELSIF, ELSE, END_IF,
         CASE, OF, END_CASE,
@@ -49,6 +49,7 @@ final class StBytecodeCompiler {
     private final ByteArrayOutputStream out;
     private final Map<String, Integer> varSlots;
     private final Map<String, DataType> varTypes;
+    private final java.util.Set<String> declaredVars;
     private final SlotAllocator allocator;
     private final Map<String, Integer> fbStateIdx = new java.util.HashMap<>();
     private final Map<String, Integer> fbOutputSlots = new java.util.HashMap<>();
@@ -62,6 +63,7 @@ final class StBytecodeCompiler {
         this.out = out;
         this.varSlots = varSlots;
         this.varTypes = varTypes;
+        this.declaredVars = new java.util.HashSet<>(varTypes.keySet());
         this.allocator = allocator;
     }
 
@@ -83,7 +85,9 @@ final class StBytecodeCompiler {
         boolean inVar = false;
         for (String line : code.split("\n")) {
             String u = line.trim().toUpperCase();
-            if (u.equals("VAR") || u.startsWith("VAR_INPUT") || u.startsWith("VAR_OUTPUT") || u.startsWith("VAR_IN_OUT")) {
+            if (u.equals("VAR") || u.startsWith("VAR ") || u.startsWith("VAR_INPUT")
+                    || u.startsWith("VAR_OUTPUT") || u.startsWith("VAR_IN_OUT")
+                    || u.startsWith("VAR_TEMP") || u.startsWith("VAR_GLOBAL")) {
                 inVar = true;
                 continue;
             }
@@ -115,6 +119,8 @@ final class StBytecodeCompiler {
                 continue;
             }
             if (c == ':' && i + 1 < n && s.charAt(i + 1) == '=') { list.add(new Token(Tok.ASSIGN, ":=")); i += 2; continue; }
+            if (c == '=' && i + 1 < n && s.charAt(i + 1) == '>') { list.add(new Token(Tok.OUTPUT_ASSIGN, "=>")); i += 2; continue; }
+            if (c == '.' && i + 1 < n && s.charAt(i + 1) == '.') { list.add(new Token(Tok.DOTDOT, "..")); i += 2; continue; }
             if (c == '*' && i + 1 < n && s.charAt(i + 1) == '*') { list.add(new Token(Tok.POW, "**")); i += 2; continue; }
             if (c == '<' && i + 1 < n && s.charAt(i + 1) == '>') { list.add(new Token(Tok.NEQ, "<>")); i += 2; continue; }
             if (c == '<' && i + 1 < n && s.charAt(i + 1) == '=') { list.add(new Token(Tok.LTE, "<=")); i += 2; continue; }
@@ -136,8 +142,30 @@ final class StBytecodeCompiler {
                 default -> {
                     if (Character.isDigit(c)) {
                         int st = i;
-                        while (i < n && (Character.isDigit(s.charAt(i)) || s.charAt(i) == '.')) i++;
-                        list.add(new Token(Tok.NUMBER, s.substring(st, i)));
+                        while (i < n && (Character.isDigit(s.charAt(i)) || s.charAt(i) == '_')) i++;
+                        if (i < n && s.charAt(i) == '#') {
+                            int base = 10;
+                            try {
+                                base = Integer.parseInt(s.substring(st, i).replace("_", ""));
+                            } catch (NumberFormatException ignored) {}
+                            i++; // '#'
+                            int ds = i;
+                            while (i < n && (Character.isLetterOrDigit(s.charAt(i)) || s.charAt(i) == '_')) i++;
+                            String raw = s.substring(ds, i).replace("_", "");
+                            String dec = "0";
+                            if (!raw.isEmpty() && base >= 2 && base <= 36) {
+                                try {
+                                    dec = Long.toString(Long.parseLong(raw, base));
+                                } catch (NumberFormatException ignored) {}
+                            }
+                            list.add(new Token(Tok.NUMBER, dec));
+                        } else {
+                            if (i + 1 < n && s.charAt(i) == '.' && Character.isDigit(s.charAt(i + 1))) {
+                                i++; // '.'
+                                while (i < n && (Character.isDigit(s.charAt(i)) || s.charAt(i) == '_')) i++;
+                            }
+                            list.add(new Token(Tok.NUMBER, s.substring(st, i).replace("_", "")));
+                        }
                     } else if (Character.isLetter(c) || c == '_') {
                         int st = i;
                         while (i < n && (Character.isLetterOrDigit(s.charAt(i)) || s.charAt(i) == '_')) i++;
@@ -195,54 +223,64 @@ final class StBytecodeCompiler {
         while (peek().type != Tok.EOF && peek().type != stop1
                 && (stop2 == null || peek().type != stop2)
                 && (stop3 == null || peek().type != stop3)) {
-            if (match(Tok.SEMI)) continue;
-            if (peek().type == Tok.IF) {
-                parseIf();
-            } else if (peek().type == Tok.CASE) {
-                parseCase();
-            } else if (peek().type == Tok.FOR) {
-                parseFor();
-            } else if (peek().type == Tok.WHILE) {
-                parseWhile();
-            } else if (peek().type == Tok.REPEAT) {
-                parseRepeat();
-            } else if (match(Tok.EXIT)) {
-                if (!loopExitStack.isEmpty()) {
-                    loopExitStack.peek().add(emitJumpPlaceholder(NativeMaraVm.OP_JMP, 0));
-                }
+            parseSingleStmt();
+        }
+    }
+
+    private void parseSingleStmt() {
+        if (match(Tok.SEMI)) return;
+        if (peek().type == Tok.IF) {
+            parseIf();
+        } else if (peek().type == Tok.CASE) {
+            parseCase();
+        } else if (peek().type == Tok.FOR) {
+            parseFor();
+        } else if (peek().type == Tok.WHILE) {
+            parseWhile();
+        } else if (peek().type == Tok.REPEAT) {
+            parseRepeat();
+        } else if (match(Tok.EXIT)) {
+            if (!loopExitStack.isEmpty()) {
+                loopExitStack.peek().add(emitJumpPlaceholder(NativeMaraVm.OP_JMP, 0));
+            }
+            match(Tok.SEMI);
+        } else if (match(Tok.RETURN)) {
+            returnJumps.add(emitJumpPlaceholder(NativeMaraVm.OP_JMP, 0));
+            match(Tok.SEMI);
+        } else if (peek().type == Tok.IDENT) {
+            String name = next().text;
+            if (match(Tok.ASSIGN)) {
+                int valSlot = parseExpr();
+                assignToTarget(name, valSlot);
                 match(Tok.SEMI);
-            } else if (match(Tok.RETURN)) {
-                returnJumps.add(emitJumpPlaceholder(NativeMaraVm.OP_JMP, 0));
+            } else if (peek().type == Tok.LPAREN) {
+                parseFbCallStmt(name);
                 match(Tok.SEMI);
-            } else if (peek().type == Tok.IDENT) {
-                String name = next().text;
-                if (match(Tok.ASSIGN)) {
-                    int valSlot = parseExpr();
-                    String upper = name.toUpperCase();
-                    Integer dstSlot = varSlots.get(upper);
-                    if (dstSlot == null && isGlobalIoOrReg(upper)) {
-                        DataType dt = upper.startsWith("DO") || upper.startsWith("DIO") ? DataType.BOOL : DataType.INT;
-                        dstSlot = allocator.getOrAllocGlobalSlot(upper, dt);
-                        varSlots.put(upper, dstSlot);
-                    }
-                    if (dstSlot == null) {
-                        DataType gt = allocator.projectGlobalType(upper);
-                        if (gt != null) {
-                            dstSlot = allocator.getOrAllocGlobalSlot(upper, gt);
-                            varSlots.put(upper, dstSlot);
-                        }
-                    }
-                    if (dstSlot != null) {
-                        writeWord(NativeMaraVm.OP_MOV, 0, NativeMaraVm.SLOT_ALWAYS_ENABLED, dstSlot, valSlot);
-                        allocator.emitIoWriteSuffix(upper, dstSlot);
-                    }
-                    match(Tok.SEMI);
-                } else if (peek().type == Tok.LPAREN) {
-                    parseFbCallStmt(name);
-                    match(Tok.SEMI);
-                }
-            } else {
-                next();
+            }
+        } else {
+            next();
+        }
+    }
+
+    private void assignToTarget(String name, int valSlot) {
+        String upper = name.toUpperCase();
+        Integer dstSlot = varSlots.get(upper);
+        if (dstSlot == null && isGlobalIoOrReg(upper)) {
+            DataType dt = upper.matches("^(DO|DIO)\\d+$") ? DataType.BOOL : DataType.INT;
+            dstSlot = allocator.getOrAllocGlobalSlot(upper, dt);
+            varSlots.put(upper, dstSlot);
+        }
+        if (dstSlot == null) {
+            DataType gt = allocator.projectGlobalType(upper);
+            if (gt != null) {
+                dstSlot = allocator.getOrAllocGlobalSlot(upper, gt);
+                varSlots.put(upper, dstSlot);
+            }
+        }
+        if (dstSlot != null) {
+            writeWord(NativeMaraVm.OP_MOV, 0, NativeMaraVm.SLOT_ALWAYS_ENABLED, dstSlot, valSlot);
+            if (!declaredVars.contains(upper)) {
+                allocator.emitIoWriteSuffix(upper, dstSlot);
             }
         }
     }
@@ -277,6 +315,33 @@ final class StBytecodeCompiler {
         for (int j : endJumps) patchJumpHere(j);
     }
 
+    private boolean isCaseLabelStart() {
+        Tok t = peek().type;
+        if (t == Tok.ELSE || t == Tok.END_CASE || t == Tok.EOF) return true;
+        int idx = pos;
+        if (tokens.get(idx).type == Tok.MINUS) idx++;
+        if (idx >= tokens.size() || tokens.get(idx).type != Tok.NUMBER) return false;
+        if (idx + 1 >= tokens.size()) return false;
+        Tok after = tokens.get(idx + 1).type;
+        return after == Tok.COLON || after == Tok.COMMA || after == Tok.DOTDOT;
+    }
+
+    private String parseSignedCaseInt() {
+        boolean neg = match(Tok.MINUS);
+        String num = (peek().type == Tok.NUMBER) ? next().text : "0";
+        return neg ? ("-" + num) : num;
+    }
+
+    private int emitCaseCmp(int vmOp, int selSlot, String intText) {
+        int litSlot = allocator.allocTempSlot(DataType.INT);
+        allocator.addConstInit(litSlot, DataType.INT, intText);
+        int res = allocator.allocTempSlot(DataType.BOOL);
+        writeWord(vmOp, 0, NativeMaraVm.SLOT_ALWAYS_ENABLED, res, selSlot);
+        writeU16(litSlot);
+        writeU16(0);
+        return res;
+    }
+
     private void parseCase() {
         next(); // CASE
         int selSlot = parseExpr();
@@ -285,38 +350,37 @@ final class StBytecodeCompiler {
 
         while (peek().type != Tok.ELSE && peek().type != Tok.END_CASE && peek().type != Tok.EOF) {
             if (peek().type != Tok.NUMBER && peek().type != Tok.MINUS) { next(); continue; }
-            String numText = match(Tok.MINUS) ? ("-" + next().text) : next().text;
+            int branchCond = -1;
+            while (true) {
+                String loText = parseSignedCaseInt();
+                int itemCond;
+                if (match(Tok.DOTDOT)) {
+                    String hiText = parseSignedCaseInt();
+                    int ge = emitCaseCmp(NativeMaraVm.OP_CMP_GE, selSlot, loText);
+                    int le = emitCaseCmp(NativeMaraVm.OP_CMP_LE, selSlot, hiText);
+                    itemCond = allocator.allocTempSlot(DataType.BOOL);
+                    writeWord(NativeMaraVm.OP_AND, 0, NativeMaraVm.SLOT_ALWAYS_ENABLED, itemCond, ge);
+                    writeU16(le);
+                    writeU16(0);
+                } else {
+                    itemCond = emitCaseCmp(NativeMaraVm.OP_CMP_EQ, selSlot, loText);
+                }
+                if (branchCond < 0) {
+                    branchCond = itemCond;
+                } else {
+                    int combined = allocator.allocTempSlot(DataType.BOOL);
+                    writeWord(NativeMaraVm.OP_OR, 0, NativeMaraVm.SLOT_ALWAYS_ENABLED, combined, branchCond);
+                    writeU16(itemCond);
+                    writeU16(0);
+                    branchCond = combined;
+                }
+                if (!match(Tok.COMMA)) break;
+            }
             match(Tok.COLON);
 
-            int litSlot = allocator.allocTempSlot(DataType.INT);
-            allocator.addConstInit(litSlot, DataType.INT, numText);
-            int eqSlot = allocator.allocTempSlot(DataType.BOOL);
-            writeWord(NativeMaraVm.OP_CMP_EQ, 0, NativeMaraVm.SLOT_ALWAYS_ENABLED, eqSlot, selSlot);
-            writeU16(litSlot);
-            writeU16(0);
-
-            int jmpNextCase = emitJumpPlaceholder(NativeMaraVm.OP_JMP_FALSE, eqSlot);
-            // Parse statements until next integer case label, ELSE, or END_CASE
-            while (peek().type != Tok.ELSE && peek().type != Tok.END_CASE && peek().type != Tok.EOF) {
-                if (peek().type == Tok.NUMBER && (pos + 1 < tokens.size()) && tokens.get(pos + 1).type == Tok.COLON) {
-                    break;
-                }
-                if (peek().type == Tok.IF) parseIf();
-                else if (peek().type == Tok.CASE) parseCase();
-                else if (peek().type == Tok.WHILE) parseWhile();
-                else if (peek().type == Tok.IDENT) {
-                    String name = next().text;
-                    if (match(Tok.ASSIGN)) {
-                        int valSlot = parseExpr();
-                        Integer dstSlot = varSlots.get(name.toUpperCase());
-                        if (dstSlot != null) {
-                            writeWord(NativeMaraVm.OP_MOV, 0, NativeMaraVm.SLOT_ALWAYS_ENABLED, dstSlot, valSlot);
-                        }
-                        match(Tok.SEMI);
-                    }
-                } else {
-                    next();
-                }
+            int jmpNextCase = emitJumpPlaceholder(NativeMaraVm.OP_JMP_FALSE, branchCond);
+            while (!isCaseLabelStart()) {
+                parseSingleStmt();
             }
             endJumps.add(emitJumpPlaceholder(NativeMaraVm.OP_JMP, 0));
             patchJumpHere(jmpNextCase);
@@ -344,7 +408,8 @@ final class StBytecodeCompiler {
         match(Tok.TO);
         int endSlot = parseExpr();
         int stepSlot;
-        if (match(Tok.BY)) {
+        boolean hasBy = match(Tok.BY);
+        if (hasBy) {
             stepSlot = parseExpr();
         } else {
             stepSlot = allocator.allocTempSlot(DataType.INT);
@@ -353,10 +418,34 @@ final class StBytecodeCompiler {
         match(Tok.DO);
 
         int loopStart = out.size();
-        int condSlot = allocator.allocTempSlot(DataType.BOOL);
-        writeWord(NativeMaraVm.OP_CMP_LE, 0, NativeMaraVm.SLOT_ALWAYS_ENABLED, condSlot, varSlot);
-        writeU16(endSlot);
-        writeU16(0);
+        int condSlot;
+        if (!hasBy) {
+            condSlot = allocator.allocTempSlot(DataType.BOOL);
+            writeWord(NativeMaraVm.OP_CMP_LE, 0, NativeMaraVm.SLOT_ALWAYS_ENABLED, condSlot, varSlot);
+            writeU16(endSlot);
+            writeU16(0);
+        } else {
+            int zeroSlot = allocator.allocConstSlot(DataType.INT, "0");
+            int stepGe0 = allocator.allocTempSlot(DataType.BOOL);
+            writeWord(NativeMaraVm.OP_CMP_GE, 0, NativeMaraVm.SLOT_ALWAYS_ENABLED, stepGe0, stepSlot);
+            writeU16(zeroSlot);
+            writeU16(0);
+
+            int leEnd = allocator.allocTempSlot(DataType.BOOL);
+            writeWord(NativeMaraVm.OP_CMP_LE, 0, NativeMaraVm.SLOT_ALWAYS_ENABLED, leEnd, varSlot);
+            writeU16(endSlot);
+            writeU16(0);
+
+            int geEnd = allocator.allocTempSlot(DataType.BOOL);
+            writeWord(NativeMaraVm.OP_CMP_GE, 0, NativeMaraVm.SLOT_ALWAYS_ENABLED, geEnd, varSlot);
+            writeU16(endSlot);
+            writeU16(0);
+
+            condSlot = allocator.allocTempSlot(DataType.BOOL);
+            writeWord(NativeMaraVm.OP_SEL, 0, NativeMaraVm.SLOT_ALWAYS_ENABLED, condSlot, stepGe0);
+            writeU16(geEnd);
+            writeU16(leEnd);
+        }
         int jmpExit = emitJumpPlaceholder(NativeMaraVm.OP_JMP_FALSE, condSlot);
 
         List<Integer> exits = new ArrayList<>();
@@ -481,7 +570,7 @@ final class StBytecodeCompiler {
         while (peek().type == Tok.PLUS || peek().type == Tok.MINUS) {
             Tok op = next().type;
             int right = parseMul();
-            DataType dt = isFloatSlot(left) || isFloatSlot(right) ? DataType.FLOAT : DataType.INT;
+            DataType dt = widestArithType(left, right);
             int dst = allocator.allocTempSlot(dt);
             writeWord(op == Tok.PLUS ? NativeMaraVm.OP_ADD : NativeMaraVm.OP_SUB, 0, NativeMaraVm.SLOT_ALWAYS_ENABLED, dst, left);
             writeU16(right);
@@ -496,7 +585,7 @@ final class StBytecodeCompiler {
         while (peek().type == Tok.STAR || peek().type == Tok.SLASH || peek().type == Tok.MOD) {
             Tok op = next().type;
             int right = parsePow();
-            DataType dt = isFloatSlot(left) || isFloatSlot(right) ? DataType.FLOAT : DataType.INT;
+            DataType dt = widestArithType(left, right);
             int dst = allocator.allocTempSlot(dt);
             if (op == Tok.STAR) {
                 writeWord(NativeMaraVm.OP_MUL, 0, NativeMaraVm.SLOT_ALWAYS_ENABLED, dst, left);
@@ -534,7 +623,8 @@ final class StBytecodeCompiler {
         }
         if (match(Tok.MINUS)) {
             int sub = parseUnary();
-            int dst = allocator.allocTempSlot(isFloatSlot(sub) ? DataType.FLOAT : DataType.INT);
+            DataType dt = isFloatSlot(sub) ? DataType.FLOAT : (isLongSlot(sub) ? DataType.LONG : DataType.INT);
+            int dst = allocator.allocTempSlot(dt);
             writeWord(NativeMaraVm.OP_NEG, 0, NativeMaraVm.SLOT_ALWAYS_ENABLED, dst, sub);
             return dst;
         }
@@ -574,12 +664,13 @@ final class StBytecodeCompiler {
             }
             Integer existing = varSlots.get(name);
             if (existing != null) {
-                allocator.emitIoReadPrefix(name, existing);
+                if (!declaredVars.contains(name)) {
+                    allocator.emitIoReadPrefix(name, existing);
+                }
                 return existing;
             }
             if (isGlobalIoOrReg(name)) {
-                DataType dt = (name.startsWith("DI") || name.startsWith("DO") || name.startsWith("DIO"))
-                        ? DataType.BOOL : DataType.INT;
+                DataType dt = name.matches("^(DI|DO|DIO)\\d+$") ? DataType.BOOL : DataType.INT;
                 int slot = allocator.getOrAllocGlobalSlot(name, dt);
                 varSlots.put(name, slot);
                 allocator.emitIoReadPrefix(name, slot);
@@ -595,32 +686,39 @@ final class StBytecodeCompiler {
             varSlots.put(name, fallback);
             return fallback;
         }
-        return 0;
+        return allocator.allocConstSlot(DataType.INT, "0");
     }
 
     private static boolean isGlobalIoOrReg(String upper) {
-        return upper.matches("^(DI|DO|DIO|AI|AO|PWM)\\d+$") || upper.startsWith("REG_");
+        return upper.matches("^(DI|DO|DIO|AI|AO|PWM|SOFTPWM)\\d+$") || upper.startsWith("REG_");
     }
 
-    private record CallArgs(Map<String, Integer> named, List<Integer> positional) {}
+    private record CallArgs(Map<String, Integer> named, List<Integer> positional, Map<String, String> outputAssigns) {}
 
     private CallArgs parseCallArgs() {
         match(Tok.LPAREN);
         Map<String, Integer> named = new java.util.LinkedHashMap<>();
         List<Integer> posArgs = new ArrayList<>();
+        Map<String, String> outputAssigns = new java.util.LinkedHashMap<>();
         while (peek().type != Tok.RPAREN && peek().type != Tok.EOF) {
             if (peek().type == Tok.IDENT && (pos + 1 < tokens.size()) && tokens.get(pos + 1).type == Tok.ASSIGN) {
                 String argName = next().text.toUpperCase();
                 next(); // :=
                 int val = parseExpr();
                 named.put(argName, val);
+            } else if (peek().type == Tok.IDENT && (pos + 1 < tokens.size()) && tokens.get(pos + 1).type == Tok.OUTPUT_ASSIGN) {
+                String outPin = next().text.toUpperCase();
+                next(); // =>
+                if (peek().type == Tok.IDENT) {
+                    outputAssigns.put(outPin, next().text);
+                }
             } else {
                 posArgs.add(parseExpr());
             }
             if (!match(Tok.COMMA)) break;
         }
         match(Tok.RPAREN);
-        return new CallArgs(named, posArgs);
+        return new CallArgs(named, posArgs, outputAssigns);
     }
 
     private int argAt(CallArgs args, String namedKey, int posIdx, DataType defType, String defVal) {
@@ -678,7 +776,7 @@ final class StBytecodeCompiler {
                 int acc = p.isEmpty() ? argAt(args, "X1", 0, DataType.INT, "0") : p.get(0);
                 for (int i = 1; i < p.size(); i++) {
                     int rhs = p.get(i);
-                    DataType dt = (isFloatSlot(acc) || isFloatSlot(rhs)) ? DataType.FLOAT : DataType.INT;
+                    DataType dt = widestArithType(acc, rhs);
                     int dst = allocator.allocTempSlot(dt);
                     writeWord(op, 0, NativeMaraVm.SLOT_ALWAYS_ENABLED, dst, acc);
                     writeU16(rhs);
@@ -711,7 +809,7 @@ final class StBytecodeCompiler {
                 int g = argAt(args, "G", 0, DataType.BOOL, "0");
                 int x0 = argAt(args, "IN0", 1, DataType.FLOAT, "0");
                 int x1 = argAt(args, "IN1", 2, DataType.FLOAT, "0");
-                int dst = allocator.allocTempSlot(isFloatSlot(x0) || isFloatSlot(x1) ? DataType.FLOAT : DataType.INT);
+                int dst = allocator.allocTempSlot(widestArithType(x0, x1));
                 writeWord(NativeMaraVm.OP_SEL, 0, NativeMaraVm.SLOT_ALWAYS_ENABLED, dst, g);
                 writeU16(x0);
                 writeU16(x1);
@@ -761,10 +859,93 @@ final class StBytecodeCompiler {
                 writeU16(0);
                 yield dst;
             }
-            case "TRUNC", "ROUND", "FLOAT_TO_INT", "REAL_TO_INT", "DINT_TO_INT" -> {
+            case "ROUND" -> {
+                int a = argAt(args, "IN", 0, DataType.FLOAT, "0");
+                if (!isFloatSlot(a)) {
+                    int dst = allocator.allocTempSlot(DataType.INT);
+                    writeWord(NativeMaraVm.OP_CAST, 0, NativeMaraVm.SLOT_ALWAYS_ENABLED, dst, a);
+                    yield dst;
+                }
+                int zeroS = allocator.allocConstSlot(DataType.FLOAT, "0.0");
+                int halfS = allocator.allocConstSlot(DataType.FLOAT, "0.5");
+                int geZero = allocator.allocTempSlot(DataType.BOOL);
+                writeWord(NativeMaraVm.OP_CMP_GE, 0, NativeMaraVm.SLOT_ALWAYS_ENABLED, geZero, a);
+                writeU16(zeroS);
+                writeU16(0);
+                int plusHalf = allocator.allocTempSlot(DataType.FLOAT);
+                writeWord(NativeMaraVm.OP_ADD, 0, NativeMaraVm.SLOT_ALWAYS_ENABLED, plusHalf, a);
+                writeU16(halfS);
+                writeU16(0);
+                int minusHalf = allocator.allocTempSlot(DataType.FLOAT);
+                writeWord(NativeMaraVm.OP_SUB, 0, NativeMaraVm.SLOT_ALWAYS_ENABLED, minusHalf, a);
+                writeU16(halfS);
+                writeU16(0);
+                int adj = allocator.allocTempSlot(DataType.FLOAT);
+                writeWord(NativeMaraVm.OP_SEL, 0, NativeMaraVm.SLOT_ALWAYS_ENABLED, adj, geZero);
+                writeU16(minusHalf);
+                writeU16(plusHalf);
+                int dst = allocator.allocTempSlot(DataType.INT);
+                writeWord(NativeMaraVm.OP_CAST, 0, NativeMaraVm.SLOT_ALWAYS_ENABLED, dst, adj);
+                yield dst;
+            }
+            case "TRUNC", "FLOAT_TO_INT", "REAL_TO_INT", "DINT_TO_INT" -> {
                 int a = argAt(args, "IN", 0, DataType.FLOAT, "0");
                 int dst = allocator.allocTempSlot(DataType.INT);
                 writeWord(NativeMaraVm.OP_CAST, 0, NativeMaraVm.SLOT_ALWAYS_ENABLED, dst, a);
+                yield dst;
+            }
+            case "NOT" -> {
+                int a = argAt(args, "IN", 0, DataType.BOOL, "0");
+                int dst = allocator.allocTempSlot(DataType.BOOL);
+                writeWord(NativeMaraVm.OP_NOT, 0, NativeMaraVm.SLOT_ALWAYS_ENABLED, dst, a);
+                yield dst;
+            }
+            case "AND", "OR", "XOR" -> {
+                int op = "AND".equals(fn) ? NativeMaraVm.OP_AND : ("OR".equals(fn) ? NativeMaraVm.OP_OR : NativeMaraVm.OP_XOR);
+                int acc = p.isEmpty() ? argAt(args, "IN1", 0, DataType.BOOL, "0") : p.get(0);
+                for (int i = 1; i < p.size(); i++) {
+                    int dst = allocator.allocTempSlot(DataType.BOOL);
+                    writeWord(op, 0, NativeMaraVm.SLOT_ALWAYS_ENABLED, dst, acc);
+                    writeU16(p.get(i));
+                    writeU16(0);
+                    acc = dst;
+                }
+                yield acc;
+            }
+            case "ADD", "SUB", "MUL", "DIV", "MOD" -> {
+                int op = switch (fn) {
+                    case "ADD" -> NativeMaraVm.OP_ADD;
+                    case "SUB" -> NativeMaraVm.OP_SUB;
+                    case "MUL" -> NativeMaraVm.OP_MUL;
+                    case "DIV" -> NativeMaraVm.OP_DIV;
+                    default -> NativeMaraVm.OP_MOD;
+                };
+                int acc = p.isEmpty() ? argAt(args, "IN1", 0, DataType.INT, "0") : p.get(0);
+                for (int i = 1; i < p.size(); i++) {
+                    int rhs = p.get(i);
+                    int dst = allocator.allocTempSlot(widestArithType(acc, rhs));
+                    writeWord(op, 0, NativeMaraVm.SLOT_ALWAYS_ENABLED, dst, acc);
+                    writeU16(rhs);
+                    writeU16((op == NativeMaraVm.OP_DIV || op == NativeMaraVm.OP_MOD) ? NativeMaraVm.SLOT_ALWAYS_ENABLED : 0);
+                    acc = dst;
+                }
+                yield acc;
+            }
+            case "EQ", "NE", "GT", "GE", "LT", "LE" -> {
+                int op = switch (fn) {
+                    case "EQ" -> NativeMaraVm.OP_CMP_EQ;
+                    case "NE" -> NativeMaraVm.OP_CMP_NE;
+                    case "GT" -> NativeMaraVm.OP_CMP_GT;
+                    case "GE" -> NativeMaraVm.OP_CMP_GE;
+                    case "LT" -> NativeMaraVm.OP_CMP_LT;
+                    default -> NativeMaraVm.OP_CMP_LE;
+                };
+                int a = argAt(args, "IN1", 0, DataType.INT, "0");
+                int b = argAt(args, "IN2", 1, DataType.INT, "0");
+                int dst = allocator.allocTempSlot(DataType.BOOL);
+                writeWord(op, 0, NativeMaraVm.SLOT_ALWAYS_ENABLED, dst, a);
+                writeU16(b);
+                writeU16(0);
                 yield dst;
             }
             case "INT_TO_FLOAT", "INT_TO_REAL" -> {
@@ -786,27 +967,28 @@ final class StBytecodeCompiler {
                 yield dst;
             }
             default -> {
-                parseFbCallByKind(fn, fn, args);
+                String kind = detectFbKind(fn);
+                parseFbCallByKind(fn, kind, args);
                 Integer qOut = fbOutputSlots.get(fn + ".Q");
-                yield (qOut != null) ? qOut : 0;
+                yield (qOut != null) ? qOut : allocator.allocConstSlot(DataType.INT, "0");
             }
         };
+    }
+
+    private static String detectFbKind(String upper) {
+        String[] kinds = {"CTUD", "R_TRIG", "F_TRIG", "TON", "TOF", "TP", "CTU", "CTD", "SR", "RS"};
+        for (String k : kinds) {
+            if (upper.startsWith(k) || upper.endsWith("_" + k)) {
+                return k;
+            }
+        }
+        return upper;
     }
 
     private void parseFbCallStmt(String instName) {
         CallArgs args = parseCallArgs();
         String upper = instName.toUpperCase();
-        String kind = upper;
-        if (upper.startsWith("TON")) kind = "TON";
-        else if (upper.startsWith("TOF")) kind = "TOF";
-        else if (upper.startsWith("TP")) kind = "TP";
-        else if (upper.startsWith("CTU") && !upper.startsWith("CTUD")) kind = "CTU";
-        else if (upper.startsWith("CTD")) kind = "CTD";
-        else if (upper.startsWith("CTUD")) kind = "CTUD";
-        else if (upper.startsWith("SR")) kind = "SR";
-        else if (upper.startsWith("RS")) kind = "RS";
-        else if (upper.startsWith("R_TRIG")) kind = "R_TRIG";
-        else if (upper.startsWith("F_TRIG")) kind = "F_TRIG";
+        String kind = detectFbKind(upper);
         parseFbCallByKind(upper, kind, args);
     }
 
@@ -825,13 +1007,47 @@ final class StBytecodeCompiler {
                 writeU16(stIdx);
                 writeU16(0);
             }
-            case "CTU", "CTD", "CTUD", "COUNTER" -> {
+            case "CTU" -> {
                 int cuS = argAt(args, "CU", 0, DataType.BOOL, "0");
-                int cdS = argAt(args, "CD", 1, DataType.BOOL, "0");
-                int rS = argAt(args, "RESET", -1, DataType.BOOL, "0");
-                if (args.named.containsKey("R")) rS = args.named.get("R");
+                int rS = args.named.containsKey("R") ? args.named.get("R") : argAt(args, "RESET", 1, DataType.BOOL, "0");
                 int pvS = argAt(args, "PV", 2, DataType.INT, "10");
                 int qS = fbOutputSlots.computeIfAbsent(instUpper + ".Q", k -> allocator.allocTempSlot(DataType.BOOL));
+                int cvS = fbOutputSlots.computeIfAbsent(instUpper + ".CV", k -> allocator.allocTempSlot(DataType.INT));
+                writeWord(NativeMaraVm.OP_CTU, 0, NativeMaraVm.SLOT_ALWAYS_ENABLED, qS, cuS);
+                writeU16(rS);
+                writeU16(pvS);
+                writeU16(cvS);
+                writeU16(stIdx);
+                writeU16(NativeMaraVm.SLOT_ALWAYS_ENABLED);
+                writeU16(0);
+            }
+            case "CTD" -> {
+                int cdS = argAt(args, "CD", 0, DataType.BOOL, "0");
+                int ldS = args.named.containsKey("LD") ? args.named.get("LD") : argAt(args, "LOAD", 1, DataType.BOOL, "0");
+                int pvS = argAt(args, "PV", 2, DataType.INT, "10");
+                int qS = fbOutputSlots.computeIfAbsent(instUpper + ".Q", k -> allocator.allocTempSlot(DataType.BOOL));
+                int cvS = fbOutputSlots.computeIfAbsent(instUpper + ".CV", k -> allocator.allocTempSlot(DataType.INT));
+                writeWord(NativeMaraVm.OP_CTD, 0, NativeMaraVm.SLOT_ALWAYS_ENABLED, qS, cdS);
+                writeU16(ldS);
+                writeU16(pvS);
+                writeU16(cvS);
+                writeU16(stIdx);
+            }
+            case "CTUD", "COUNTER" -> {
+                int cuS = argAt(args, "CU", 0, DataType.BOOL, "0");
+                int cdS = argAt(args, "CD", 1, DataType.BOOL, "0");
+                int rS;
+                int pvS;
+                if (args.positional.size() >= 4) {
+                    rS = args.named.containsKey("R") ? args.named.get("R") : argAt(args, "RESET", 2, DataType.BOOL, "0");
+                    pvS = argAt(args, "PV", 3, DataType.INT, "10");
+                } else {
+                    rS = args.named.containsKey("R") ? args.named.get("R") : argAt(args, "RESET", -1, DataType.BOOL, "0");
+                    pvS = argAt(args, "PV", 2, DataType.INT, "10");
+                }
+                int qS = fbOutputSlots.computeIfAbsent(instUpper + ".Q", k -> allocator.allocTempSlot(DataType.BOOL));
+                fbOutputSlots.put(instUpper + ".QU", qS);
+                int qdS = fbOutputSlots.computeIfAbsent(instUpper + ".QD", k -> allocator.allocTempSlot(DataType.BOOL));
                 int cvS = fbOutputSlots.computeIfAbsent(instUpper + ".CV", k -> allocator.allocTempSlot(DataType.INT));
                 writeWord(NativeMaraVm.OP_CTUD, 0, NativeMaraVm.SLOT_ALWAYS_ENABLED, qS, cuS);
                 writeU16(cdS);
@@ -839,6 +1055,10 @@ final class StBytecodeCompiler {
                 writeU16(pvS);
                 writeU16(cvS);
                 writeU16(stIdx);
+                writeU16(0);
+                int zeroS = allocator.allocConstSlot(DataType.INT, "0");
+                writeWord(NativeMaraVm.OP_CMP_LE, 0, NativeMaraVm.SLOT_ALWAYS_ENABLED, qdS, cvS);
+                writeU16(zeroS);
                 writeU16(0);
             }
             case "SR", "RS" -> {
@@ -863,10 +1083,26 @@ final class StBytecodeCompiler {
             }
             default -> {}
         }
+        for (Map.Entry<String, String> e : args.outputAssigns.entrySet()) {
+            Integer outSlot = fbOutputSlots.get(instUpper + "." + e.getKey());
+            if (outSlot != null) {
+                assignToTarget(e.getValue(), outSlot);
+            }
+        }
     }
 
     private static boolean isFloatSlot(int slotId) {
         return ((slotId >>> NativeMaraVm.SLOT_TYPE_SHIFT) & 0x3) == NativeMaraVm.TYPE_FLOAT;
+    }
+
+    private static boolean isLongSlot(int slotId) {
+        return ((slotId >>> NativeMaraVm.SLOT_TYPE_SHIFT) & 0x3) == NativeMaraVm.TYPE_LONG;
+    }
+
+    private static DataType widestArithType(int a, int b) {
+        if (isFloatSlot(a) || isFloatSlot(b)) return DataType.FLOAT;
+        if (isLongSlot(a) || isLongSlot(b)) return DataType.LONG;
+        return DataType.INT;
     }
 
     private int emitJumpPlaceholder(int opcode, int condSlot) {

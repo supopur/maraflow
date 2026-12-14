@@ -28,11 +28,29 @@ import cz.maramat.model.LadderRung;
 // Emits a valid MFLW v1 binary image and SlotSymbolTable for MaraVm (Java & STM32F407).
 public final class MflwEmitter {
 
+    public record ResourceCounts(
+            int boolSlots,
+            int intSlots,
+            int longSlots,
+            int floatSlots,
+            int stateSlots,
+            int pidCount,
+            int movingAvgCount,
+            int stepperCount,
+            int encoderCount,
+            int arrayCount
+    ) {}
+
     public record EmittedProgram(
             byte[] image,
             Map<String, Integer> operandToSlot,
-            Map<Integer, String> slotToOperand
-    ) {}
+            Map<Integer, String> slotToOperand,
+            ResourceCounts resources
+    ) {
+        public EmittedProgram(byte[] image, Map<String, Integer> operandToSlot, Map<Integer, String> slotToOperand) {
+            this(image, operandToSlot, slotToOperand, new ResourceCounts(0, 0, 0, 0, 0, 0, 0, 0, 0, 0));
+        }
+    }
 
     private final int[] nextSlotIndex = new int[4];
     private int nextStateIdx = 0;
@@ -48,6 +66,8 @@ public final class MflwEmitter {
     private final Map<ConstKey, Integer> constPool = new HashMap<>();
     private final java.util.Set<String> emittedIoReads = new java.util.HashSet<>();
     private Project currentProject;
+    private int currentIrefTid = 1;
+    private boolean currentInMacro = false;
 
     private record InitEntry(int slotId, long rawBits) {}
     private record ConstKey(int vmType, long rawBits) {}
@@ -146,6 +166,8 @@ public final class MflwEmitter {
             sorted.sort(Comparator.comparingInt(BlockInstance::getOrder));
             for (BlockInstance b : sorted) {
                 int tid = isEStopPage ? 0 : Math.clamp(b.getThreadId(), 1, 5);
+                this.currentIrefTid = tid;
+                this.currentInMacro = false;
                 emitFbdBlock(threadStreams[tid], b, blockPinSlot, wiredSourceSlot);
             }
         }
@@ -204,7 +226,19 @@ public final class MflwEmitter {
         int crc32 = NativeMaraVm.calcCrc32(raw, NativeMaraVm.HEADER_SIZE_BYTES, raw.length - NativeMaraVm.HEADER_SIZE_BYTES);
         img.putInt(12, crc32);
 
-        return new EmittedProgram(raw, Map.copyOf(operandToSlot), Map.copyOf(slotToOperand));
+        ResourceCounts counts = new ResourceCounts(
+                nextSlotIndex[NativeMaraVm.TYPE_BOOL],
+                nextSlotIndex[NativeMaraVm.TYPE_INT],
+                nextSlotIndex[NativeMaraVm.TYPE_LONG],
+                nextSlotIndex[NativeMaraVm.TYPE_FLOAT],
+                nextStateIdx,
+                nextPidIdx,
+                nextMovAvgIdx,
+                nextStepperIdx,
+                nextEncoderIdx,
+                arrayNameToIdx.size()
+        );
+        return new EmittedProgram(raw, Map.copyOf(operandToSlot), Map.copyOf(slotToOperand), counts);
     }
 
     private static int encodeEStopConfig(cz.maramat.model.EStopConfig cfg) {
@@ -501,33 +535,30 @@ public final class MflwEmitter {
                 int errSlot = blockPinSlot.getOrDefault(b.getId() + ":OUT:1", NativeMaraVm.SLOT_ALWAYS_ENABLED);
                 int limSlot = blockPinSlot.getOrDefault(b.getId() + ":OUT:2", NativeMaraVm.SLOT_ALWAYS_ENABLED);
 
-                int pvSlot = findInputSlotByShortName(b, inSlots, "PV");
-                int spSlot = findInputSlotByShortName(b, inSlots, "SP");
-                int kpSlot = findInputSlotByShortName(b, inSlots, "Kp");
-                int kiSlot = findInputSlotByShortName(b, inSlots, "Ki");
-                int kdSlot = findInputSlotByShortName(b, inSlots, "Kd");
-                int rstSlot = findInputSlotByShortName(b, inSlots, "Rst");
+                int pvSlot = Math.max(0, findInputSlotByShortName(b, inSlots, "PV"));
+                int spSlot = Math.max(0, findInputSlotByShortName(b, inSlots, "SP"));
+                int kpSlot = Math.max(0, findInputSlotByShortName(b, inSlots, "Kp"));
+                int kiSlot = Math.max(0, findInputSlotByShortName(b, inSlots, "Ki"));
+                int kdSlot = Math.max(0, findInputSlotByShortName(b, inSlots, "Kd"));
+                int rstSlot = Math.max(0, findInputSlotByShortName(b, inSlots, "Rst"));
 
-                int manSlot = hasInputPin(b, "Man") ? findInputSlotByShortName(b, inSlots, "Man") : NativeMaraVm.SLOT_ALWAYS_ENABLED;
-                int manOutSlot = hasInputPin(b, "MIn") ? findInputSlotByShortName(b, inSlots, "MIn")
-                        : (hasInputPin(b, "ManOut") ? findInputSlotByShortName(b, inSlots, "ManOut") : NativeMaraVm.SLOT_ALWAYS_ENABLED);
-                int ffSlot = hasInputPin(b, "FF") ? findInputSlotByShortName(b, inSlots, "FF") : NativeMaraVm.SLOT_ALWAYS_ENABLED;
+                int manFound = findInputSlotByShortName(b, inSlots, "Man");
+                int manSlot = manFound >= 0 ? manFound : NativeMaraVm.SLOT_ALWAYS_ENABLED;
+                int minFound = findInputSlotByShortName(b, inSlots, "MIn");
+                if (minFound < 0) minFound = findInputSlotByShortName(b, inSlots, "ManOut");
+                int manOutSlot = minFound >= 0 ? minFound : NativeMaraVm.SLOT_ALWAYS_ENABLED;
+                int ffFound = findInputSlotByShortName(b, inSlots, "FF");
+                int ffSlot = ffFound >= 0 ? ffFound : NativeMaraVm.SLOT_ALWAYS_ENABLED;
 
-                int outMinSlot;
-                if (hasInputPin(b, "Min")) {
-                    outMinSlot = findInputSlotByShortName(b, inSlots, "Min");
-                } else if (hasInputPin(b, "OutMin")) {
-                    outMinSlot = findInputSlotByShortName(b, inSlots, "OutMin");
-                } else {
+                int outMinSlot = findInputSlotByShortName(b, inSlots, "Min");
+                if (outMinSlot < 0) outMinSlot = findInputSlotByShortName(b, inSlots, "OutMin");
+                if (outMinSlot < 0) {
                     outMinSlot = allocSlot(DataType.FLOAT);
                     addInitEntry(outMinSlot, DataType.FLOAT, b.getCustomProperties().getOrDefault("OutMin", "0"));
                 }
-                int outMaxSlot;
-                if (hasInputPin(b, "Max")) {
-                    outMaxSlot = findInputSlotByShortName(b, inSlots, "Max");
-                } else if (hasInputPin(b, "OutMax")) {
-                    outMaxSlot = findInputSlotByShortName(b, inSlots, "OutMax");
-                } else {
+                int outMaxSlot = findInputSlotByShortName(b, inSlots, "Max");
+                if (outMaxSlot < 0) outMaxSlot = findInputSlotByShortName(b, inSlots, "OutMax");
+                if (outMaxSlot < 0) {
                     outMaxSlot = allocSlot(DataType.FLOAT);
                     addInitEntry(outMaxSlot, DataType.FLOAT, b.getCustomProperties().getOrDefault("OutMax", "100"));
                 }
@@ -658,7 +689,14 @@ public final class MflwEmitter {
                         writeWord(out, NativeMaraVm.OP_CMP_EQ, 0, enSlot, condSlot, clampedSel);
                         writeU16(out, idxConstSlot);
                         writeU16(out, 0);
-                        writeWord(out, NativeMaraVm.OP_MOV, 0, condSlot, dst, inSlotAt(inSlots, firstArg + 1 + idx));
+                        int gatedCond = condSlot;
+                        if (enSlot != NativeMaraVm.SLOT_ALWAYS_ENABLED) {
+                            gatedCond = allocSlot(DataType.BOOL);
+                            writeWord(out, NativeMaraVm.OP_AND, 0, NativeMaraVm.SLOT_ALWAYS_ENABLED, gatedCond, enSlot);
+                            writeU16(out, condSlot);
+                            writeU16(out, 0);
+                        }
+                        writeWord(out, NativeMaraVm.OP_MOV, 0, gatedCond, dst, inSlotAt(inSlots, firstArg + 1 + idx));
                     }
                 }
             }
@@ -674,7 +712,14 @@ public final class MflwEmitter {
                     writeU16(out, idxConstSlot);
                     writeU16(out, 0);
                     writeWord(out, NativeMaraVm.OP_MOV, 0, enSlot, outSlot, zeroSlot);
-                    writeWord(out, NativeMaraVm.OP_MOV, 0, eqSlot, outSlot, inS);
+                    int gatedEq = eqSlot;
+                    if (enSlot != NativeMaraVm.SLOT_ALWAYS_ENABLED) {
+                        gatedEq = allocSlot(DataType.BOOL);
+                        writeWord(out, NativeMaraVm.OP_AND, 0, NativeMaraVm.SLOT_ALWAYS_ENABLED, gatedEq, enSlot);
+                        writeU16(out, eqSlot);
+                        writeU16(out, 0);
+                    }
+                    writeWord(out, NativeMaraVm.OP_MOV, 0, gatedEq, outSlot, inS);
                 }
             }
             case "Main.Timers.Timer" -> {
@@ -726,8 +771,8 @@ public final class MflwEmitter {
                 int pv = inSlotAt(inSlots, firstArg + 3);
                 int stIdx = nextStateIdx++;
                 int ld = findInputSlotByShortName(b, inSlots, "LD");
-                int lv = findInputSlotByShortName(b, inSlots, "LV");
-                if (ld != 0) {
+                int lv = Math.max(0, findInputSlotByShortName(b, inSlots, "LV"));
+                if (ld >= 0) {
                     writeWord(out, NativeMaraVm.OP_CTUD, 1, enSlot, q, cu);
                     writeU16(out, cd);
                     writeU16(out, r);
@@ -806,10 +851,12 @@ public final class MflwEmitter {
                 int dst = blockPinSlot.getOrDefault(b.getId() + ":OUT:0", 0);
                 String ref = b.getIoRefLabel();
                 boolean neg = !b.getOutputs().isEmpty() && b.getOutputs().getFirst().isNegated();
-                String cacheKey = b.getThreadId() + ":" + ref.trim().toUpperCase();
-                if (!neg && !ref.isBlank() && !emittedIoReads.add(cacheKey)) {
-                    // Already read this channel into the shared slot in this thread
-                    return;
+                if (!currentInMacro && !neg && !ref.isBlank()) {
+                    String cacheKey = currentIrefTid + ":" + ref.trim().toUpperCase();
+                    if (!emittedIoReads.add(cacheKey)) {
+                        // Already read this channel into the shared slot in this thread
+                        return;
+                    }
                 }
                 int ch = parseIoChannel(ref);
                 int kind = isAnalogRef(ref) ? NativeMaraVm.IO_AI : NativeMaraVm.IO_DI;
@@ -1141,7 +1188,7 @@ public final class MflwEmitter {
                 DataType inDt = b.getInputs().size() > 1 ? b.getInputs().get(1).getDataType() : DataType.INT;
                 int regSlot = getOrAllocRegSlot(regName, inDt);
                 int inS = inSlotAt(inSlots, firstArg);
-                int dst = blockPinSlot.getOrDefault(b.getId() + ":OUT:0", 0);
+                int dst = blockPinSlot.getOrDefault(b.getId() + ":OUT:0", -1);
                 String trigMode = b.getCustomProperties().getOrDefault("TriggerMode", "Continuous (While En=1)");
                 int effEn = enSlot;
                 if (trigMode.startsWith("Rising") && enSlot != NativeMaraVm.SLOT_ALWAYS_ENABLED) {
@@ -1157,7 +1204,7 @@ public final class MflwEmitter {
                     int paramId = Math.clamp(parseIoChannel(regName), 0, 255);
                     writeWord(out, NativeMaraVm.OP_RET_WRITE, 0, effEn, regSlot, paramId);
                 }
-                if (dst != 0) {
+                if (dst >= 0) {
                     writeWord(out, NativeMaraVm.OP_MOV, 0, NativeMaraVm.SLOT_ALWAYS_ENABLED, dst, regSlot);
                 }
             }
@@ -1251,14 +1298,14 @@ public final class MflwEmitter {
                 int r = inSlotAt(inSlots, firstArg + 1);
                 int pv = inSlotAt(inSlots, firstArg + 2);
                 int ld = findInputSlotByShortName(b, inSlots, "LD");
-                int lv = findInputSlotByShortName(b, inSlots, "LV");
+                int lv = Math.max(0, findInputSlotByShortName(b, inSlots, "LV"));
                 int stIdx = nextStateIdx++;
                 writeWord(out, NativeMaraVm.OP_CTU, 0, enSlot, q, cu);
                 writeU16(out, r);
                 writeU16(out, pv);
                 writeU16(out, cv);
                 writeU16(out, stIdx);
-                writeU16(out, ld != 0 ? ld : NativeMaraVm.SLOT_ALWAYS_ENABLED);
+                writeU16(out, ld >= 0 ? ld : NativeMaraVm.SLOT_ALWAYS_ENABLED);
                 writeU16(out, lv);
             }
             case "Main.Counters.CTD" -> {
@@ -1472,16 +1519,23 @@ public final class MflwEmitter {
             }
         }
 
-        // Copy caller inputs -> MacroIn output pin slots
+        // Copy caller inputs -> MacroIn output pin slots (cumulative across MacroIn blocks)
+        int inOffset = 0;
+        Map<String, Integer> macroOutBaseOffset = new HashMap<>();
+        int outOffset = 0;
         for (BlockInstance mb : macroPage.getAllBlockInstances()) {
             if ("Macro.MacroIn".equals(mb.getDefinitionId())) {
                 for (int i = 0; i < mb.getOutputs().size(); i++) {
                     Integer dstSlot = macroPinSlot.get(mb.getId() + ":OUT:" + i);
-                    int callerIdx = firstArg + i;
+                    int callerIdx = firstArg + inOffset + i;
                     if (dstSlot != null && callerIdx < inSlots.length) {
                         writeWord(out, NativeMaraVm.OP_MOV, 0, enSlot, dstSlot, inSlotAt(inSlots, callerIdx));
                     }
                 }
+                inOffset += mb.getOutputs().size();
+            } else if ("Macro.MacroOut".equals(mb.getDefinitionId())) {
+                macroOutBaseOffset.put(mb.getId(), outOffset);
+                outOffset += mb.getInputs().size();
             }
         }
 
@@ -1493,22 +1547,29 @@ public final class MflwEmitter {
             }
         }
 
-        List<BlockInstance> sorted = new ArrayList<>(macroPage.getAllBlockInstances());
-        sorted.sort(Comparator.comparingInt(BlockInstance::getOrder));
-        for (BlockInstance mb : sorted) {
-            String mDef = mb.getDefinitionId();
-            if ("Macro.MacroIn".equals(mDef)) continue;
-            if ("Macro.MacroOut".equals(mDef)) {
-                int[] mIns = resolveAllInputs(out, mb, macroWiredSlot);
-                for (int i = 0; i < mb.getInputs().size(); i++) {
-                    Integer dstSlot = callerPinSlot.get(callerBlock.getId() + ":OUT:" + i);
-                    if (dstSlot != null && i < mIns.length) {
-                        writeWord(out, NativeMaraVm.OP_MOV, 0, enSlot, dstSlot, mIns[i]);
+        boolean prevInMacro = this.currentInMacro;
+        this.currentInMacro = true;
+        try {
+            List<BlockInstance> sorted = new ArrayList<>(macroPage.getAllBlockInstances());
+            sorted.sort(Comparator.comparingInt(BlockInstance::getOrder));
+            for (BlockInstance mb : sorted) {
+                String mDef = mb.getDefinitionId();
+                if ("Macro.MacroIn".equals(mDef)) continue;
+                if ("Macro.MacroOut".equals(mDef)) {
+                    int[] mIns = resolveAllInputs(out, mb, macroWiredSlot);
+                    int base = macroOutBaseOffset.getOrDefault(mb.getId(), 0);
+                    for (int i = 0; i < mb.getInputs().size(); i++) {
+                        Integer dstSlot = callerPinSlot.get(callerBlock.getId() + ":OUT:" + (base + i));
+                        if (dstSlot != null && i < mIns.length) {
+                            writeWord(out, NativeMaraVm.OP_MOV, 0, enSlot, dstSlot, mIns[i]);
+                        }
                     }
+                    continue;
                 }
-                continue;
+                emitFbdBlock(out, mb, macroPinSlot, macroWiredSlot);
             }
-            emitFbdBlock(out, mb, macroPinSlot, macroWiredSlot);
+        } finally {
+            this.currentInMacro = prevInMacro;
         }
     }
 
@@ -1624,31 +1685,12 @@ public final class MflwEmitter {
 
             @Override
             public void emitIoReadPrefix(String name, int slotId) {
-                String u = name.toUpperCase();
-                if (u.startsWith("DI")) {
-                    writeWord(out, NativeMaraVm.OP_IO_READ, NativeMaraVm.IO_DI, NativeMaraVm.SLOT_ALWAYS_ENABLED, slotId, parseIoChannel(u));
-                } else if (u.startsWith("AI")) {
-                    writeWord(out, NativeMaraVm.OP_IO_READ, NativeMaraVm.IO_AI, NativeMaraVm.SLOT_ALWAYS_ENABLED, slotId, parseIoChannel(u));
-                }
+                emitStIoReadPrefix(out, name, slotId);
             }
 
             @Override
             public void emitIoWriteSuffix(String name, int slotId) {
-                String u = name.toUpperCase();
-                if (u.startsWith("DO") || u.startsWith("DIO")) {
-                    writeWord(out, NativeMaraVm.OP_IO_WRITE, NativeMaraVm.IO_DO, NativeMaraVm.SLOT_ALWAYS_ENABLED, parseIoChannel(u), slotId);
-                } else if (u.startsWith("AO")) {
-                    writeWord(out, NativeMaraVm.OP_IO_WRITE, NativeMaraVm.IO_AO, NativeMaraVm.SLOT_ALWAYS_ENABLED, parseIoChannel(u), slotId);
-                } else if (u.startsWith("PWM") || u.startsWith("SOFTPWM")) {
-                    var spec = cz.maramat.model.TargetPinMap.parsePwmChannel(u, u.startsWith("SOFTPWM"));
-                    int pwmFlags = NativeMaraVm.PWM_FLAG_DIRECT_DIO | (spec.softPwm() ? NativeMaraVm.PWM_FLAG_SOFT : 0);
-                    int frqSlot = allocSlot(DataType.INT);
-                    addInitEntry(frqSlot, DataType.INT, spec.softPwm() ? "2" : "1000");
-                    int actSlot = allocSlot(DataType.BOOL);
-                    writeWord(out, NativeMaraVm.OP_IO_PWM, pwmFlags, NativeMaraVm.SLOT_ALWAYS_ENABLED, actSlot, spec.dioNum());
-                    writeU16(out, frqSlot);
-                    writeU16(out, slotId);
-                }
+                emitStIoWriteSuffix(out, name, slotId);
             }
 
             @Override
@@ -1816,7 +1858,7 @@ public final class MflwEmitter {
         writeU16(out, 0);
 
         String u = op.trim().toUpperCase();
-        if (u.startsWith("DO") || u.startsWith("DIO")) {
+        if (u.matches("^(DO|DIO)\\d+$")) {
             writeWord(out, NativeMaraVm.OP_IO_WRITE, NativeMaraVm.IO_DO, NativeMaraVm.SLOT_ALWAYS_ENABLED, parseIoChannel(u), dstSlot);
         }
     }
@@ -1841,12 +1883,12 @@ public final class MflwEmitter {
             return s;
         } catch (NumberFormatException ignored) {}
 
-        if (u.startsWith("DI")) {
+        if (u.matches("^DI\\d+$")) {
             int s = getOrAllocRegSlot(u, DataType.BOOL);
             writeWord(out, NativeMaraVm.OP_IO_READ, NativeMaraVm.IO_DI, NativeMaraVm.SLOT_ALWAYS_ENABLED, s, parseIoChannel(u));
             return s;
         }
-        if (u.startsWith("AI")) {
+        if (u.matches("^AI\\d+$")) {
             int s = getOrAllocRegSlot(u, DataType.INT);
             writeWord(out, NativeMaraVm.OP_IO_READ, NativeMaraVm.IO_AI, NativeMaraVm.SLOT_ALWAYS_ENABLED, s, parseIoChannel(u));
             return s;
@@ -1858,11 +1900,11 @@ public final class MflwEmitter {
         String u = targetOp.trim().toUpperCase();
         int dstSlot = getOrAllocRegSlot(targetOp, dt);
         writeWord(out, NativeMaraVm.OP_MOV, 0, enSlot, dstSlot, srcSlot);
-        if (u.startsWith("DO") || u.startsWith("DIO")) {
+        if (u.matches("^(DO|DIO)\\d+$")) {
             writeWord(out, NativeMaraVm.OP_IO_WRITE, NativeMaraVm.IO_DO, enSlot, parseIoChannel(u), srcSlot);
-        } else if (u.startsWith("AO")) {
+        } else if (u.matches("^AO\\d+$")) {
             writeWord(out, NativeMaraVm.OP_IO_WRITE, NativeMaraVm.IO_AO, enSlot, parseIoChannel(u), srcSlot);
-        } else if (u.startsWith("PWM") || u.startsWith("SOFTPWM")) {
+        } else if (u.matches("^(PWM|SOFTPWM)\\d+$")) {
             var spec = cz.maramat.model.TargetPinMap.parsePwmChannel(u, u.startsWith("SOFTPWM"));
             int pwmFlags = NativeMaraVm.PWM_FLAG_DIRECT_DIO | (spec.softPwm() ? NativeMaraVm.PWM_FLAG_SOFT : 0);
             int frqSlot = allocSlot(DataType.INT);
@@ -1998,7 +2040,7 @@ public final class MflwEmitter {
                 return inSlots[i];
             }
         }
-        return 0;
+        return -1;
     }
 
     private static int parseDioOrDefault(String raw, int defVal) {
@@ -2114,20 +2156,20 @@ public final class MflwEmitter {
 
     private void emitStIoReadPrefix(ByteArrayOutputStream out, String name, int slotId) {
         String u = name.toUpperCase();
-        if (u.startsWith("DI")) {
+        if (u.matches("^DI\\d+$")) {
             writeWord(out, NativeMaraVm.OP_IO_READ, NativeMaraVm.IO_DI, NativeMaraVm.SLOT_ALWAYS_ENABLED, slotId, parseIoChannel(u));
-        } else if (u.startsWith("AI")) {
+        } else if (u.matches("^AI\\d+$")) {
             writeWord(out, NativeMaraVm.OP_IO_READ, NativeMaraVm.IO_AI, NativeMaraVm.SLOT_ALWAYS_ENABLED, slotId, parseIoChannel(u));
         }
     }
 
     private void emitStIoWriteSuffix(ByteArrayOutputStream out, String name, int slotId) {
         String u = name.toUpperCase();
-        if (u.startsWith("DO") || u.startsWith("DIO")) {
+        if (u.matches("^(DO|DIO)\\d+$")) {
             writeWord(out, NativeMaraVm.OP_IO_WRITE, NativeMaraVm.IO_DO, NativeMaraVm.SLOT_ALWAYS_ENABLED, parseIoChannel(u), slotId);
-        } else if (u.startsWith("AO")) {
+        } else if (u.matches("^AO\\d+$")) {
             writeWord(out, NativeMaraVm.OP_IO_WRITE, NativeMaraVm.IO_AO, NativeMaraVm.SLOT_ALWAYS_ENABLED, parseIoChannel(u), slotId);
-        } else if (u.startsWith("PWM") || u.startsWith("SOFTPWM")) {
+        } else if (u.matches("^(PWM|SOFTPWM)\\d+$")) {
             var spec = cz.maramat.model.TargetPinMap.parsePwmChannel(u, u.startsWith("SOFTPWM"));
             int pwmFlags = NativeMaraVm.PWM_FLAG_DIRECT_DIO | (spec.softPwm() ? NativeMaraVm.PWM_FLAG_SOFT : 0);
             int frqSlot = allocSlot(DataType.INT);

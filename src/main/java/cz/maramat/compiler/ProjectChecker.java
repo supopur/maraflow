@@ -40,6 +40,21 @@ public final class ProjectChecker {
     static final int MAX_STEPPER_AXES = 4;
     static final int MAX_ENCODERS = 4;
     static final int MAX_MOVING_AVG = 8;
+    static final int MAX_ARRAYS = 8;
+    static final int MAX_RETENTIVE_SLOTS = 64;
+    static final int MAX_BOOL_SLOTS = 2048;
+    static final int MAX_INT_SLOTS = 1024;
+    static final int MAX_LONG_SLOTS = 256;
+    static final int MAX_FLOAT_SLOTS = 1024;
+    static final int MAX_STATE_SLOTS = 512;
+
+    private static final Set<String> STUB_BLOCKS = Set.of(
+            "Comm.ModbusTCP.MbTcpRead",
+            "Comm.ModbusTCP.MbTcpWrite",
+            "Comm.I2C.I2CRead",
+            "Comm.I2C.I2CWrite",
+            "Comm.SPI.SPITransfer"
+    );
 
     /** Blocks that drive shared hardware and misbehave when placed more than once. */
     private static final Map<String, String> SINGLE_INSTANCE = Map.of(
@@ -63,28 +78,74 @@ public final class ProjectChecker {
     public static List<Problem> check(Project project) {
         List<Problem> out = new ArrayList<>();
         if (project == null) return out;
-        List<Placed> blocks = new ArrayList<>();
+        List<Placed> allBlocks = new ArrayList<>();
         for (Page page : project.getPages()) {
-            for (BlockInstance b : page.getAllBlockInstances()) blocks.add(new Placed(page.getName(), b));
+            for (BlockInstance b : page.getAllBlockInstances()) allBlocks.add(new Placed(page.getName(), b));
         }
+        List<Placed> runtimeBlocks = expandRuntimeBlocks(project);
         for (Page page : project.getPages()) {
             checkNames(page, out);
             checkWires(page, out);
             checkSt(page, out);
             checkLadderCoils(page, out);
         }
-        checkParams(blocks, out);
-        checkPins(project, blocks, out);
-        checkSingleInstance(blocks, out);
-        checkPools(blocks, out);
-        checkI2c(blocks, out);
-        checkOneWire(blocks, out);
-        checkInterrupts(blocks, out);
-        checkEncoders(blocks, out);
-        checkRegisterWriters(blocks, out);
-        checkModbusWriters(blocks, out);
+        checkDuplicateIdsAndCrossPageNames(project, out);
+        checkStubBlocks(runtimeBlocks, out);
+        checkParams(allBlocks, out);
+        checkPins(project, runtimeBlocks, out);
+        checkSingleInstance(runtimeBlocks, out);
+        checkPools(runtimeBlocks, out);
+        checkArrays(runtimeBlocks, out);
+        checkRetentiveSlots(runtimeBlocks, out);
+        checkI2c(runtimeBlocks, out);
+        checkOneWire(runtimeBlocks, out);
+        checkInterrupts(runtimeBlocks, out);
+        checkEncoders(runtimeBlocks, out);
+        checkRegisterWriters(runtimeBlocks, out);
+        checkModbusWriters(runtimeBlocks, out);
+        checkVmLimits(project, out);
         out.sort(Comparator.comparing(Problem::severity));
         return out;
+    }
+
+    private static List<Placed> expandRuntimeBlocks(Project project) {
+        Map<String, Page> macroByName = new HashMap<>();
+        for (Page p : project.getPages()) {
+            if (!p.isMacro()) continue;
+            String clean = p.getName().startsWith("*") ? p.getName().substring(1).trim() : p.getName().trim();
+            macroByName.put(clean.toLowerCase(Locale.ROOT), p);
+        }
+        List<Placed> out = new ArrayList<>();
+        for (Page p : project.getPages()) {
+            if (p.isMacro()) continue;
+            for (BlockInstance b : p.getAllBlockInstances()) {
+                expandBlock(p.getName(), b, macroByName, new LinkedHashSet<>(), out);
+            }
+        }
+        return out;
+    }
+
+    private static void expandBlock(String pageName, BlockInstance b, Map<String, Page> macroByName,
+                                    Set<String> stack, List<Placed> out) {
+        String defId = b.getDefinitionId();
+        if (defId != null && defId.startsWith("Macro.User.")) {
+            String macroName = defId.substring("Macro.User.".length()).trim().toLowerCase(Locale.ROOT);
+            Page macroPage = macroByName.get(macroName);
+            if (macroPage != null && macroPage.getLanguage() == IecLanguage.FBD && stack.add(macroName)) {
+                try {
+                    for (BlockInstance mb : macroPage.getAllBlockInstances()) {
+                        if ("Macro.MacroIn".equals(mb.getDefinitionId()) || "Macro.MacroOut".equals(mb.getDefinitionId())) {
+                            continue;
+                        }
+                        expandBlock(pageName, mb, macroByName, stack, out);
+                    }
+                } finally {
+                    stack.remove(macroName);
+                }
+                return;
+            }
+        }
+        out.add(new Placed(pageName, b));
     }
 
     private record Placed(String page, BlockInstance block) {
@@ -152,6 +213,27 @@ public final class ProjectChecker {
         for (StInterpreter.Diagnostic d : diags) {
             out.add(new Problem(Severity.ERROR, "Structured Text", d.message(),
                     List.of(new Location(page.getName(), null, null, Math.max(1, d.line())))));
+        }
+        checkStLoopFuel(page, code, out);
+    }
+
+    private static void checkStLoopFuel(Page page, String code, List<Problem> out) {
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("(?i)\\bFOR\\s+[A-Z_][A-Z0-9_]*\\s*:=\\s*(-?\\d+)\\s+TO\\s+(-?\\d+)(?:\\s+BY\\s+(-?\\d+))?\\s+DO\\b")
+                .matcher(code);
+        while (m.find()) {
+            try {
+                long from = Long.parseLong(m.group(1));
+                long to = Long.parseLong(m.group(2));
+                long step = m.group(3) != null ? Long.parseLong(m.group(3)) : 1L;
+                if (step == 0) continue;
+                long iters = ((to - from) / step) + 1;
+                if (iters > 4096) {
+                    out.add(new Problem(Severity.WARNING, "Structured Text",
+                            "FOR loop runs ~" + iters + " iterations, exceeding the PLC limit of 4096 backward jumps per scan (will FAULT the PLC).",
+                            List.of(new Location(page.getName(), null, null, 1))));
+                }
+            } catch (NumberFormatException ignored) {}
         }
     }
 
@@ -270,6 +352,108 @@ public final class ProjectChecker {
     }
 
     // ------------------------------------------------------------------ hardware resources
+
+    private static void checkDuplicateIdsAndCrossPageNames(Project project, List<Problem> out) {
+        Map<String, List<Location>> byId = new LinkedHashMap<>();
+        for (Page page : project.getPages()) {
+            for (BlockInstance b : page.getAllBlockInstances()) {
+                if (b.getId() != null) {
+                    byId.computeIfAbsent(b.getId(), k -> new ArrayList<>()).add(Location.block(page.getName(), b));
+                }
+            }
+        }
+        for (Map.Entry<String, List<Location>> e : byId.entrySet()) {
+            if (e.getValue().size() > 1) {
+                out.add(new Problem(Severity.ERROR, "Structure",
+                        "Duplicate block ID detected across pages (duplicate/import); re-creating or saving may miswire blocks.",
+                        e.getValue()));
+            }
+        }
+    }
+
+    private static void checkStubBlocks(List<Placed> blocks, List<Problem> out) {
+        for (Placed p : blocks) {
+            if (STUB_BLOCKS.contains(p.id())) {
+                out.add(new Problem(Severity.ERROR, "Hardware",
+                        p.block().getTypeName() + " (" + p.block().getName() + ") is not implemented in the PLC firmware and will do nothing.",
+                        List.of(p.loc())));
+            }
+        }
+    }
+
+    private static void checkArrays(List<Placed> blocks, List<Problem> out) {
+        Map<String, List<Location>> byName = new LinkedHashMap<>();
+        for (Placed p : blocks) {
+            if (!"Main.Arrays.ArrayRead".equals(p.id()) && !"Main.Arrays.ArrayWrite".equals(p.id())) continue;
+            String name = p.prop("ArrayName").trim().toUpperCase(Locale.ROOT);
+            if (!name.isEmpty()) {
+                byName.computeIfAbsent(name, k -> new ArrayList<>()).add(p.loc());
+            }
+        }
+        if (byName.size() > MAX_ARRAYS) {
+            List<Location> extraLocs = byName.values().stream().skip(MAX_ARRAYS).flatMap(List::stream).toList();
+            out.add(new Problem(Severity.ERROR, "Hardware",
+                    "The PLC supports at most " + MAX_ARRAYS + " distinct arrays (" + byName.size() + " used); extra arrays share array 7.",
+                    dedupe(extraLocs)));
+        }
+    }
+
+    private static void checkRetentiveSlots(List<Placed> blocks, List<Problem> out) {
+        Map<Integer, Map<String, List<Location>>> bySlot = new LinkedHashMap<>();
+        for (Placed p : blocks) {
+            if (!"Main.Execution.ReadReg".equals(p.id()) && !"Main.Execution.WriteReg".equals(p.id())) continue;
+            if (!"true".equalsIgnoreCase(p.prop("RetentiveEeprom"))) continue;
+            String regName = p.prop("RegisterName").trim().toUpperCase(Locale.ROOT);
+            String digits = regName.replaceAll("[^0-9]", "");
+            int slotId = 0;
+            if (!digits.isEmpty()) {
+                try { slotId = Integer.parseInt(digits); } catch (NumberFormatException ignored) {}
+            }
+            if (slotId < 0 || slotId >= MAX_RETENTIVE_SLOTS) {
+                out.add(new Problem(Severity.ERROR, "Registers",
+                        "Retentive register '" + regName + "' maps to EEPROM slot " + slotId + ", which is outside 0..63 and will not be retained.",
+                        List.of(p.loc())));
+                continue;
+            }
+            bySlot.computeIfAbsent(slotId, k -> new LinkedHashMap<>())
+                    .computeIfAbsent(regName, k -> new ArrayList<>()).add(p.loc());
+        }
+        for (Map.Entry<Integer, Map<String, List<Location>>> e : bySlot.entrySet()) {
+            if (e.getValue().size() > 1) {
+                List<Location> locs = e.getValue().values().stream().flatMap(List::stream).toList();
+                out.add(new Problem(Severity.ERROR, "Registers",
+                        "Retentive registers " + joinNames(new ArrayList<>(e.getValue().keySet()))
+                                + " share EEPROM slot " + e.getKey() + " (derived from digits in the register name).",
+                        dedupe(locs)));
+            }
+        }
+    }
+
+    private static void checkVmLimits(Project project, List<Problem> out) {
+        MflwEmitter.EmittedProgram prog = MflwEmitter.emit(project);
+        MflwEmitter.ResourceCounts rc = prog.resources();
+        if (prog.image().length > cz.maramat.vm.NativeMaraVm.MAX_IMAGE_BYTES) {
+            out.add(new Problem(Severity.ERROR, "Hardware",
+                    "Compiled bytecode image (" + prog.image().length + " B) exceeds the PLC limit of "
+                            + cz.maramat.vm.NativeMaraVm.MAX_IMAGE_BYTES + " B.",
+                    List.of()));
+        }
+        if (rc.boolSlots() > MAX_BOOL_SLOTS) {
+            out.add(new Problem(Severity.ERROR, "Hardware", "BOOL slots (" + rc.boolSlots() + ") exceed PLC limit (" + MAX_BOOL_SLOTS + ").", List.of()));
+        }
+        if (rc.intSlots() > MAX_INT_SLOTS) {
+            out.add(new Problem(Severity.ERROR, "Hardware", "INT slots (" + rc.intSlots() + ") exceed PLC limit (" + MAX_INT_SLOTS + ").", List.of()));
+        }
+        if (rc.longSlots() > MAX_LONG_SLOTS) {
+            out.add(new Problem(Severity.ERROR, "Hardware", "LONG slots (" + rc.longSlots() + ") exceed PLC limit (" + MAX_LONG_SLOTS + ").", List.of()));
+        }
+        if (rc.floatSlots() > MAX_FLOAT_SLOTS) {
+            out.add(new Problem(Severity.ERROR, "Hardware", "FLOAT slots (" + rc.floatSlots() + ") exceed PLC limit (" + MAX_FLOAT_SLOTS + ").", List.of()));
+        }
+        if (rc.stateSlots() > MAX_STATE_SLOTS) {
+            out.add(new Problem(Severity.ERROR, "Hardware", "VM state slots (" + rc.stateSlots() + ") exceed PLC limit (" + MAX_STATE_SLOTS + ").", List.of()));
+        }
+    }
 
     private static void checkSingleInstance(List<Placed> blocks, List<Problem> out) {
         for (Map.Entry<String, String> e : SINGLE_INSTANCE.entrySet()) {
