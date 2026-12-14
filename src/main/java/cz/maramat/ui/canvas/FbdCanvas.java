@@ -1541,11 +1541,15 @@ public class FbdCanvas extends JPanel {
         }
         exitSimOrWatchBeforeStructuralEdit();
         Page before = page.copy();
+        String oldName = block.getName();
         ModulePropertiesDialog dlg = new ModulePropertiesDialog(owner, project, page, block);
         dlg.setVisible(true);
         if (dlg.isConfirmed()) {
             if (page.isMacro()) {
                 BlockCatalog.syncMacrosFromProject(project);
+            }
+            if (!oldName.equals(block.getName())) {
+                editListener.onBlockRenamed(oldName, block.getName());
             }
             editListener.onAfterPageEdit("Edit Properties " + block.getName(), before, page);
             updateCanvasPreferredSize();
@@ -1579,6 +1583,7 @@ public class FbdCanvas extends JPanel {
             String raw = tf.getText();
             remove(tf);
             activeConstantField = null;
+            activeConstantCommit = null;
             try {
                 String oldVal = pin.getConstantValue();
                 pin.setConstantValue(raw);
@@ -1608,15 +1613,23 @@ public class FbdCanvas extends JPanel {
         });
 
         activeConstantField = tf;
+        activeConstantCommit = commitAction;
         add(tf);
         tf.requestFocusInWindow();
         repaint();
     }
 
+    private Runnable activeConstantCommit;
+
     private void closeInlineConstantEditor(boolean commit) {
+        if (commit && activeConstantCommit != null) {
+            activeConstantCommit.run();
+            return;
+        }
         if (activeConstantField != null) {
             JTextField tf = activeConstantField;
             activeConstantField = null;
+            activeConstantCommit = null;
             remove(tf);
             repaint();
         }

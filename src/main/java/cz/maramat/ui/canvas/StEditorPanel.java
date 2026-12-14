@@ -929,8 +929,28 @@ public class StEditorPanel extends JPanel {
         String newText = matchCase
                 ? text.replace(q, rep)
                 : Pattern.compile(Pattern.quote(q), Pattern.CASE_INSENSITIVE).matcher(text).replaceAll(Matcher.quoteReplacement(rep));
-        codePane.setText(newText);
+        replaceTextSingleUndo(newText);
         searchMatches(true);
+    }
+
+    private void replaceTextSingleUndo(String newText) {
+        javax.swing.undo.CompoundEdit compound = new javax.swing.undo.CompoundEdit();
+        javax.swing.text.Document doc = codePane.getDocument();
+        javax.swing.event.UndoableEditListener tempListener = e -> compound.addEdit(e.getEdit());
+        boolean prev = suppressEvents;
+        suppressEvents = true;
+        doc.addUndoableEditListener(tempListener);
+        try {
+            doc.remove(0, doc.getLength());
+            doc.insertString(0, newText, null);
+        } catch (BadLocationException ignored) {
+        } finally {
+            doc.removeUndoableEditListener(tempListener);
+            suppressEvents = prev;
+        }
+        compound.end();
+        stUndoManager.addEdit(compound);
+        onCodeEdited();
     }
 
     private JButton createBarButton(String text, String tooltip) {
@@ -1107,6 +1127,7 @@ public class StEditorPanel extends JPanel {
             int caret = Math.min(codePane.getCaretPosition(), updated.length());
             codePane.setText(updated);
             codePane.setCaretPosition(caret);
+            stUndoManager.discardAllEdits();
         } finally {
             suppressEvents = prev;
         }
@@ -1856,7 +1877,7 @@ public class StEditorPanel extends JPanel {
         int caret = Math.min(codePane.getCaretPosition(), formatted.length());
         page.setStCode(formatted);
         if (project != null) project.setDirty(true);
-        codePane.setText(formatted);
+        replaceTextSingleUndo(formatted);
         codePane.setCaretPosition(caret);
         applySyntaxHighlighting();
         validateStCode();

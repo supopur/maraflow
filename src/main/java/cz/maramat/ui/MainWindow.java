@@ -444,6 +444,7 @@ public class MainWindow extends JFrame {
         floatingPageWindows.clear();
         simEngine.stopSimulation(project);
         projectOpen = false;
+        refreshProjectTools();
         applyProtectedTint(false);
         homeScreenPanel.setRecentFiles(recentFiles);
         rootCardLayout.show(rootCardPanel, CARD_HOME);
@@ -466,6 +467,7 @@ public class MainWindow extends JFrame {
         editorToolbar.setDefaultThreadSelection(project.getDefaultThreadId());
         syncActivePageToCanvases(0);
         rootCardLayout.show(rootCardPanel, CARD_IDE);
+        refreshProjectTools();
         refreshTitles();
         applyProtectedTint(project.isProtectedProject());
     }
@@ -585,14 +587,38 @@ public class MainWindow extends JFrame {
         }
 
         final FloatingPageWindow[] holder = new FloatingPageWindow[1];
+        FbdCanvas.CanvasEditListener baseListener = createCanvasEditListener();
+        FbdCanvas.CanvasEditListener floatingListener = new FbdCanvas.CanvasEditListener() {
+            @Override public void onBeforePageEdit(String actionName, Page snapshotBefore) {
+                baseListener.onBeforePageEdit(actionName, snapshotBefore);
+            }
+            @Override public void onAfterPageEdit(String actionName, Page snapshotBefore, Page snapshotAfter) {
+                int idx = holder[0] != null ? project.getPages().indexOf(holder[0].getPage()) : -1;
+                if (idx < 0) idx = pageTabBar.getActivePageIndex();
+                project.setDirty(true);
+                undoManager.recordPageAction(actionName, idx, snapshotBefore, snapshotAfter);
+                if (actionName.contains("Macro") || actionName.contains("Rename")) {
+                    libraryTreePanel.rebuildTree();
+                }
+                refreshTitles();
+                editorToolbar.updateSimState(simEngine.getState());
+            }
+            @Override public void onTriggerFind() { baseListener.onTriggerFind(); }
+            @Override public void onResetToolToCursor() { baseListener.onResetToolToCursor(); }
+            @Override public void onInspectMacroPage(String macroTypeName) { baseListener.onInspectMacroPage(macroTypeName); }
+            @Override public boolean isPinOnScope(String pinRef) { return baseListener.isPinOnScope(pinRef); }
+            @Override public void onTogglePinOnScope(String pinRef) { baseListener.onTogglePinOnScope(pinRef); }
+            @Override public void onBlockRenamed(String oldName, String newName) { baseListener.onBlockRenamed(oldName, newName); }
+        };
         FloatingPageWindow fpw = new FloatingPageWindow(
                 this,
                 project,
                 page,
                 simEngine,
-                createCanvasEditListener(),
+                floatingListener,
                 () -> floatingPageWindows.remove(holder[0])
         );
+        fpw.setWindowActions(() -> performUndo(1), () -> performRedo(1), () -> actionSaveProject(false));
         holder[0] = fpw;
         floatingPageWindows.add(fpw);
         if (screenPt != null) {
@@ -1116,16 +1142,22 @@ public class MainWindow extends JFrame {
                 HelpContext.resolvePageId(fbdCanvas, libraryTreePanel, stEditorPanel, ladderCanvas)
         ));
         HelpWindow.setOpenStSnippetHandler(code -> javax.swing.SwingUtilities.invokeLater(() -> {
-            if (project == null) {
+            if (project == null || !projectOpen) {
                 JOptionPane.showMessageDialog(this, "Open or create a project first.", "Maraflow", JOptionPane.INFORMATION_MESSAGE);
                 return;
             }
+            int beforeCount = project.getPages().size();
             pageTabBar.addNewPageWithLanguage(false, IecLanguage.ST);
+            if (project.getPages().size() <= beforeCount) {
+                return;
+            }
             int idx = Math.clamp(pageTabBar.getActivePageIndex(), 0, project.getPages().size() - 1);
             Page active = project.getPages().get(idx);
             if (active != null && active.getLanguage() == IecLanguage.ST) {
                 active.setStCode(code);
+                project.setDirty(true);
                 stEditorPanel.setPage(project, active);
+                refreshTitles();
                 this.toFront();
             }
         }));
@@ -1333,6 +1365,7 @@ public class MainWindow extends JFrame {
                 projectLevel ? () -> { restoreAfter.run(); refreshProjectTools(); } : this::refreshProjectTools);
         project.setDirty(true);
         syncActivePageToCanvases(active);
+        syncFloatingWindowsToProject();
         refreshTitles();
         if (scopePanel != null) scopePanel.repaint();
         problemsTimer.restart();
@@ -1563,6 +1596,8 @@ public class MainWindow extends JFrame {
             @Override
             public void onTogglePinOnScope(String pinRef) {
                 scopePanel.togglePinSelection(pinRef);
+                project.setDirty(true);
+                refreshTitles();
                 if (scopePanel.isPinSelected(pinRef)) showScopeDock();
             }
 
@@ -1579,9 +1614,29 @@ public class MainWindow extends JFrame {
         updateBottomDockLayout();
     }
 
+    private void syncFloatingWindowsToProject() {
+        for (FloatingPageWindow fpw : new ArrayList<>(floatingPageWindows)) {
+            Page oldPage = fpw.getPage();
+            Page match = null;
+            for (Page p : project.getPages()) {
+                if (p == oldPage || p.getName().equals(oldPage.getName())) {
+                    match = p;
+                    break;
+                }
+            }
+            if (match != null) {
+                fpw.syncPage(project, match);
+            } else {
+                fpw.closeWindow();
+            }
+        }
+    }
+
     private void performUndo(int count) {
         if (isActivePageSt() && stEditorPanel.canUndo()) {
-            stEditorPanel.undo();
+            for (int i = 0; i < count && stEditorPanel.canUndo(); i++) {
+                stEditorPanel.undo();
+            }
             return;
         }
         if (!undoManager.canUndo()) return;
@@ -1594,13 +1649,17 @@ public class MainWindow extends JFrame {
             int idx = last.pageIndex() >= 0 ? last.pageIndex() : pageTabBar.getActivePageIndex();
             pageTabBar.setActivePageIndex(idx);
             syncActivePageToCanvases(idx);
+            syncFloatingWindowsToProject();
+            refreshProjectTools();
             refreshTitles();
         }
     }
 
     private void performRedo(int count) {
         if (isActivePageSt() && stEditorPanel.canRedo()) {
-            stEditorPanel.redo();
+            for (int i = 0; i < count && stEditorPanel.canRedo(); i++) {
+                stEditorPanel.redo();
+            }
             return;
         }
         if (!undoManager.canRedo()) return;
@@ -1613,6 +1672,8 @@ public class MainWindow extends JFrame {
             int idx = last.pageIndex() >= 0 ? last.pageIndex() : pageTabBar.getActivePageIndex();
             pageTabBar.setActivePageIndex(idx);
             syncActivePageToCanvases(idx);
+            syncFloatingWindowsToProject();
+            refreshProjectTools();
             refreshTitles();
         }
     }
@@ -1718,6 +1779,16 @@ public class MainWindow extends JFrame {
             target = fc.getSelectedFile();
             if (!target.getName().toLowerCase().endsWith(".mfl")) {
                 target = new File(target.getParentFile(), target.getName() + ".mfl");
+            }
+            if (target.exists()) {
+                int ans = JOptionPane.showConfirmDialog(this,
+                        "File '" + target.getName() + "' already exists.\nOverwrite it?",
+                        "Confirm Overwrite",
+                        JOptionPane.YES_NO_OPTION,
+                        JOptionPane.WARNING_MESSAGE);
+                if (ans != JOptionPane.YES_OPTION) {
+                    return false;
+                }
             }
         }
         try {
@@ -2050,8 +2121,18 @@ public class MainWindow extends JFrame {
         }
     }
 
+    private void exitWatchModeIfActive() {
+        if (simEngine.getState() == SimulationEngine.State.WATCH_MODE) {
+            stopPlcWatchLoop();
+            simEngine.stopSimulation(project);
+            stEditorPanel.resetVariableTable();
+            editorToolbar.updateSimState(simEngine.getState());
+        }
+    }
+
     private void actionUpload() {
         if (!projectOpen) return;
+        exitWatchModeIfActive();
         CommunicationDialog commDlg = CommunicationDialog.runConfigured(this, project, CommunicationDialog.Mode.UPLOAD);
         if (commDlg.isConnectionSucceeded()) {
             plcLogPanel.appendLog("Bytecode uploaded to PLC (" + project.getTargetPlatform() + ").");
@@ -2063,6 +2144,7 @@ public class MainWindow extends JFrame {
 
     private void actionUploadAndWatch() {
         if (!projectOpen) return;
+        exitWatchModeIfActive();
         CommunicationDialog commDlg = CommunicationDialog.runConfigured(this, project, CommunicationDialog.Mode.UPLOAD_AND_WATCH);
         if (commDlg.isConnectionSucceeded()) {
             plcLogPanel.appendLog("Bytecode uploaded. Transitioning into PLC Watch Mode (MaraProt delta polling).");
@@ -2234,8 +2316,7 @@ public class MainWindow extends JFrame {
             fbdCanvas.setShowExecutionInfo(AppSettings.get().isShowExecInfoByDefault());
             ladderCanvas.setShowGrid(AppSettings.get().isShowGridByDefault());
             ladderCanvas.setShowExecutionInfo(AppSettings.get().isShowExecInfoByDefault());
-            editorToolbar.setDefaultThreadSelection(AppSettings.get().getDefaultThreadId());
-            project.setDefaultThreadId(AppSettings.get().getDefaultThreadId());
+            editorToolbar.setDefaultThreadSelection(project.getDefaultThreadId());
             updateLibraryDockLayout();
             updateBottomDockLayout();
             fbdCanvas.repaint();

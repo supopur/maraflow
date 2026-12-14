@@ -443,6 +443,16 @@ public class NewProjectWizardDialog extends JDialog {
             }
             String fileName = projName.toLowerCase().endsWith(".mfl") ? projName : (projName + ".mfl");
             File targetFile = new File(dir, fileName);
+            if (targetFile.exists()) {
+                int ans = JOptionPane.showConfirmDialog(this,
+                        "File '" + targetFile.getName() + "' already exists.\nOverwrite it?",
+                        "Overwrite Existing Project",
+                        JOptionPane.YES_NO_OPTION,
+                        JOptionPane.WARNING_MESSAGE);
+                if (ans != JOptionPane.YES_OPTION) {
+                    return;
+                }
+            }
             try {
                 MflProjectSerializer.saveProject(proj, targetFile);
             } catch (Exception ex) {

@@ -286,19 +286,26 @@ public class ScopePanel extends JPanel {
         if (changed) syncChannels();
     }
 
+    private boolean loadingProject = false;
+
     /** Binds the panel to a newly loaded project; captured samples are dropped. */
     public void loadProject(Project project) {
-        config = project != null ? project.getScopeConfig() : new ScopeConfig();
-        capture.setCapacity(AppSettings.get().getScopeHistorySamples());
-        synchronized (capture) {
-            capture.setChannels(List.of());
-            capture.clear();
+        loadingProject = true;
+        try {
+            config = project != null ? project.getScopeConfig() : new ScopeConfig();
+            capture.setCapacity(AppSettings.get().getScopeHistorySamples());
+            synchronized (capture) {
+                capture.setChannels(List.of());
+                capture.clear();
+            }
+            follow = true;
+            cursorsOn = false;
+            running = true;
+            syncChannels();
+            syncControlsFromConfig();
+        } finally {
+            loadingProject = false;
         }
-        follow = true;
-        cursorsOn = false;
-        running = true;
-        syncChannels();
-        syncControlsFromConfig();
     }
 
     public void reset() {
@@ -353,6 +360,9 @@ public class ScopePanel extends JPanel {
         stats = new double[ns.length][];
         lastStatsMs = 0;
         tableModel.fireTableDataChanged();
+        if (!loadingProject && project != null) {
+            project.setDirty(true);
+        }
         rebuildSourceCombo();
         refreshLive();
     }

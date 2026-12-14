@@ -42,12 +42,15 @@ import java.awt.event.MouseEvent;
 public class FloatingPageWindow {
 
     private final JDialog dialog;
-    private final Page page;
+    private Page page;
     private final JLabel titleLabel;
     private final FbdCanvas fbdCanvas;
     private final LadderCanvas ladderCanvas;
     private final StEditorPanel stEditorPanel;
     private final Runnable onCloseCallback;
+    private Runnable onUndoAction;
+    private Runnable onRedoAction;
+    private Runnable onSaveAction;
 
     private boolean minimized = false;
     private boolean maximized = false;
@@ -175,9 +178,61 @@ public class FloatingPageWindow {
 
         root.add(editorComponent, BorderLayout.CENTER);
         installBorderResizeHandler(dialog, root);
+        installKeyboardBindings(root);
 
         dialog.setContentPane(root);
         dialog.setSize(AppSettings.get().scale(780), AppSettings.get().scale(540));
+    }
+
+    public void setWindowActions(Runnable onUndo, Runnable onRedo, Runnable onSave) {
+        this.onUndoAction = onUndo;
+        this.onRedoAction = onRedo;
+        this.onSaveAction = onSave;
+    }
+
+    private void installKeyboardBindings(JPanel root) {
+        cz.maramat.ui.input.Keymap km = cz.maramat.ui.input.Keymap.get();
+        int cond = JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT;
+        km.bind(root, cond, "edit.undo", () -> {
+            if (stEditorPanel != null && stEditorPanel.canUndo()) stEditorPanel.undo();
+            else if (onUndoAction != null) onUndoAction.run();
+        });
+        km.bind(root, cond, "edit.redo", () -> {
+            if (stEditorPanel != null && stEditorPanel.canRedo()) stEditorPanel.redo();
+            else if (onRedoAction != null) onRedoAction.run();
+        });
+        km.bind(root, cond, "file.save", () -> {
+            if (onSaveAction != null) onSaveAction.run();
+        });
+        if (fbdCanvas != null) {
+            km.bind(root, cond, "edit.cut", fbdCanvas::cutSelection);
+            km.bind(root, cond, "edit.copy", fbdCanvas::copySelection);
+            km.bind(root, cond, "edit.paste", fbdCanvas::pasteClipboard);
+            km.bind(root, cond, "edit.duplicate", fbdCanvas::duplicateSelection);
+            km.bind(root, cond, "edit.delete", fbdCanvas::deleteSelection);
+            km.bind(root, cond, "edit.selectAll", fbdCanvas::selectAll);
+        } else if (ladderCanvas != null) {
+            km.bind(root, cond, "edit.cut", ladderCanvas::cutSelection);
+            km.bind(root, cond, "edit.copy", ladderCanvas::copySelection);
+            km.bind(root, cond, "edit.paste", ladderCanvas::pasteClipboard);
+            km.bind(root, cond, "edit.duplicate", ladderCanvas::duplicateSelectedRung);
+            km.bind(root, cond, "edit.delete", ladderCanvas::deleteSelection);
+        }
+    }
+
+    public void syncPage(Project project, Page updatedPage) {
+        if (updatedPage == null) return;
+        this.page = updatedPage;
+        if (fbdCanvas != null) {
+            fbdCanvas.setForcedPage(updatedPage);
+            fbdCanvas.repaint();
+        } else if (ladderCanvas != null) {
+            ladderCanvas.setForcedPage(updatedPage);
+            ladderCanvas.repaint();
+        } else if (stEditorPanel != null) {
+            stEditorPanel.setPage(project, updatedPage);
+        }
+        refreshTitle();
     }
 
     public Page getPage() {
