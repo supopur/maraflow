@@ -63,6 +63,7 @@ public class SimulationEngine {
     private final Map<String, double[]> arrayRegisters = new ConcurrentHashMap<>();
     private final Map<String, Integer> blockLastInterruptPulseSeen = new ConcurrentHashMap<>();
     private final Map<String, Boolean> blockPendingRstClear = new ConcurrentHashMap<>();
+    private final Map<String, Double> pidDerivPrev = new ConcurrentHashMap<>();
     private final Map<String, RestSimState> restSimStates = new ConcurrentHashMap<>();
     private final java.net.http.HttpClient restHttpClient = java.net.http.HttpClient.newBuilder()
             .connectTimeout(java.time.Duration.ofMillis(2000))
@@ -558,6 +559,7 @@ public class SimulationEngine {
         arrayRegisters.clear();
         blockLastInterruptPulseSeen.clear();
         blockPendingRstClear.clear();
+        pidDerivPrev.clear();
         externallyDrivenInputPins.clear();
         simulatedInterruptPulseCounters.clear();
         synchronized (this) {
@@ -678,8 +680,16 @@ public class SimulationEngine {
                     if (threadAccumMs[tid] >= period) {
                         int cycles = (int) Math.min(20, Math.floor(threadAccumMs[tid] / period));
                         threadAccumMs[tid] -= cycles * period;
-                        double dtMs = cycles * period;
-                        executeThreadScan(project, tid, dtMs, simTimeSeconds);
+                        try {
+                            for (int c = 0; c < cycles; c++) {
+                                executeThreadScan(project, tid, period, simTimeSeconds);
+                            }
+                        } catch (Exception ex) {
+                            System.err.println("Simulation error in thread " + tid + ": " + ex.getMessage());
+                            stopSimulation(project);
+                            requestUiRepaint();
+                            return;
+                        }
                     }
                 }
             } else {
@@ -715,29 +725,22 @@ public class SimulationEngine {
                 return;
             }
             // Mode 2: DEDICATED_ESTOP_PAGE -> Normal thread code stops immediately; execute ONLY dedicated E-Stop page(s)
-            Page dedicated = project.findEStopPage();
-            for (Page page : project.getPages()) {
-                if (page.isMacro()) continue;
-                if (page == dedicated || page.isEStopPage()) {
-                    executeSinglePageScan(project, page, threadId, dtMs, simTimeSeconds, true);
+            if (threadId == 1) {
+                Page dedicated = project.findEStopPage();
+                for (Page page : project.getPages()) {
+                    if (page.isMacro()) continue;
+                    if (page == dedicated || page.isEStopPage()) {
+                        executeSinglePageScan(project, page, threadId, dtMs, simTimeSeconds, true);
+                    }
                 }
+                flushPendingInterruptResets(project);
             }
-            flushPendingInterruptResets(project);
             return;
         }
 
-        // Normal operation: Execute all non-macro, non-EStop pages
-        // 1. LD and ST pages first
+        // Normal operation: Execute all non-macro, non-EStop pages in project order
         for (Page page : project.getPages()) {
             if (page.isMacro() || page.isEStopPage()) continue;
-            if (page.getLanguage() == IecLanguage.LD || page.getLanguage() == IecLanguage.ST) {
-                executeSinglePageScan(project, page, threadId, dtMs, simTimeSeconds, false);
-            }
-        }
-
-        // 2. FBD pages
-        for (Page page : project.getPages()) {
-            if (page.isMacro() || page.isEStopPage() || page.getLanguage() != IecLanguage.FBD) continue;
             executeSinglePageScan(project, page, threadId, dtMs, simTimeSeconds, false);
         }
 
@@ -872,6 +875,12 @@ public class SimulationEngine {
             for (BlockInstance b : page.getAllBlockInstances()) {
                 if ("Main.Execution.Interrupt".equals(b.getDefinitionId())
                         && Boolean.TRUE.equals(blockPendingRstClear.remove(b.getId()))) {
+                    if (b.getCustomProperties().getOrDefault("CaptureMode", "").toUpperCase().contains("EDGE")) {
+                        b.setInternalState1(0.0);
+                        if (!b.getOutputs().isEmpty()) {
+                            b.getOutputs().get(0).setRuntimeValue(0.0);
+                        }
+                    }
                     b.setInternalState2(0.0);
                     if (b.getOutputs().size() > 1) {
                         PinInstance flgOut = b.getOutputs().get(1);
@@ -1179,9 +1188,55 @@ public class SimulationEngine {
                 }
             } else if ("Math.PID".equals(defId)) {
                 b.setPrevTriggerState(false);
-                b.setInternalState1(0.0);
+                // Firmware retains integral (internalState1) when En=0
+                pidDerivPrev.remove(b.getId());
                 for (int oi = 0; oi < b.getOutputs().size(); oi++) {
                     b.getOutputs().get(oi).setRuntimeValue(0.0);
+                }
+            } else if ("Main.Timers.Timer".equals(defId)) {
+                String mode = b.getCustomProperties().getOrDefault("TimerMode", "TON").trim().toUpperCase();
+                if ("TOF".equals(mode)) {
+                    double pt = ins.size() > 2 ? ins.get(2).getRuntimeValue() : 1000.0;
+                    b.setInternalState1(pt);
+                    b.setPrevTriggerState(false);
+                } else {
+                    b.setInternalState1(0.0);
+                    b.setPrevTriggerState(false);
+                }
+                if (b.getOutputs().size() > 0) {
+                    PinInstance q = b.getOutputs().get(0);
+                    q.setRuntimeValue((propagateFbdWires && q.isNegated() && q.getDataType() == DataType.BOOL) ? 1.0 : 0.0);
+                }
+                if (b.getOutputs().size() > 1) b.getOutputs().get(1).setRuntimeValue(b.getInternalState1());
+            } else if ("Main.Timers.PulseGen".equals(defId) || "Main.Timers.PulseLen".equals(defId)) {
+                b.setInternalState1(0.0);
+                b.setPrevTriggerState(false);
+                if (!b.getOutputs().isEmpty()) {
+                    PinInstance q = b.getOutputs().getFirst();
+                    q.setRuntimeValue((propagateFbdWires && q.isNegated() && q.getDataType() == DataType.BOOL) ? 1.0 : 0.0);
+                }
+            } else if ("Bool.F_TRIG".equals(defId)) {
+                boolean pulse = b.isPrevTriggerState();
+                b.setPrevTriggerState(false);
+                if (!b.getOutputs().isEmpty()) {
+                    PinInstance q = b.getOutputs().getFirst();
+                    boolean neg = propagateFbdWires && q.isNegated() && q.getDataType() == DataType.BOOL;
+                    q.setRuntimeValue((pulse ^ neg) ? 1.0 : 0.0);
+                }
+            } else if ("Bool.R_TRIG".equals(defId) || "Bool.Toggle".equals(defId)) {
+                b.setPrevTriggerState(false);
+                if (!b.getOutputs().isEmpty()) {
+                    PinInstance q = b.getOutputs().getFirst();
+                    q.setRuntimeValue((propagateFbdWires && q.isNegated() && q.getDataType() == DataType.BOOL) ? 1.0 : 0.0);
+                }
+            } else if ("Control.SplitRange".equals(defId)) {
+                if (b.getOutputs().size() > 0) b.getOutputs().get(0).setRuntimeValue(0.0);
+                if (b.getOutputs().size() > 1) b.getOutputs().get(1).setRuntimeValue(0.0);
+            } else if ("Control.PWM_SSR".equals(defId)) {
+                b.setInternalState1(0.0);
+                if (!b.getOutputs().isEmpty()) {
+                    PinInstance q = b.getOutputs().getFirst();
+                    q.setRuntimeValue((propagateFbdWires && q.isNegated() && q.getDataType() == DataType.BOOL) ? 1.0 : 0.0);
                 }
             } else if ("IO.ServoPwm".equals(defId)) {
                 String ch = b.getCustomProperties().getOrDefault("Channel", "PWM4");
@@ -1606,14 +1661,26 @@ public class SimulationEngine {
                 }
             }
             case "Math.Mod" -> {
-                long a = (long) ins.get(1).getRuntimeValue();
-                long d = (long) ins.get(2).getRuntimeValue();
-                if (d == 0) {
-                    outs.get(0).setRuntimeValue(0.0);
-                    outs.get(1).setRuntimeValue(1.0);
+                double a = ins.get(1).getRuntimeValue();
+                double d = ins.get(2).getRuntimeValue();
+                if (outs.get(0).getDataType() == DataType.FLOAT) {
+                    if (Math.abs(d) < 1e-12) {
+                        outs.get(0).setRuntimeValue(0.0);
+                        outs.get(1).setRuntimeValue(1.0);
+                    } else {
+                        outs.get(0).setRuntimeValue(DataType.convertValue(a % d, DataType.FLOAT, DataType.FLOAT));
+                        outs.get(1).setRuntimeValue(0.0);
+                    }
                 } else {
-                    outs.get(0).setRuntimeValue((double) (a % d));
-                    outs.get(1).setRuntimeValue(0.0);
+                    long la = (long) a;
+                    long ld = (long) d;
+                    if (ld == 0) {
+                        outs.get(0).setRuntimeValue(0.0);
+                        outs.get(1).setRuntimeValue(1.0);
+                    } else {
+                        outs.get(0).setRuntimeValue((double) (la % ld));
+                        outs.get(1).setRuntimeValue(0.0);
+                    }
                 }
             }
             case "Math.Min" -> {
@@ -1779,7 +1846,11 @@ public class SimulationEngine {
                 } else {
                     double prevSample = b.getInternalState2();
                     double delta = derivOnErr ? (effErr - prevSample) : -(pv - prevSample);
-                    double dTerm = (tfSec > 1e-5) ? ((kdEff * delta) / (tfSec + dtSec)) : ((kdEff * delta) / dtSec);
+                    double dPrev = pidDerivPrev.getOrDefault(b.getId(), 0.0);
+                    double dTerm = (tfSec > 1e-5)
+                            ? ((tfSec * dPrev + kdEff * delta) / (tfSec + dtSec))
+                            : ((kdEff * delta) / dtSec);
+                    pidDerivPrev.put(b.getId(), dTerm);
                     b.setInternalState2(derivOnErr ? effErr : pv);
 
                     double iTerm = b.getInternalState1();
@@ -2122,9 +2193,17 @@ public class SimulationEngine {
             case "Control.PWM_SSR" -> {
                 double duty = Math.clamp(ins.get(1).getRuntimeValue(), 0.0, 100.0);
                 double prdMs = Math.max(100.0, ins.get(2).getRuntimeValue());
+                double minOn = parseDoubleOr(b.getCustomProperties().get("MinOnMs"), 50.0);
+                double minOff = parseDoubleOr(b.getCustomProperties().get("MinOffMs"), 50.0);
                 double pos = (b.getInternalState1() + dtMs) % prdMs;
                 b.setInternalState1(pos);
                 double onMs = (duty / 100.0) * prdMs;
+                if (onMs > 0.0 && onMs < minOn) {
+                    onMs = (duty >= 50.0) ? minOn : 0.0;
+                }
+                if (onMs < prdMs && (prdMs - onMs) < minOff) {
+                    onMs = (duty >= 50.0) ? prdMs : Math.max(0.0, prdMs - minOff);
+                }
                 outs.get(0).setRuntimeValue(pos < onMs ? 1.0 : 0.0);
             }
             case "Control.Totalizer" -> {
@@ -2249,14 +2328,14 @@ public class SimulationEngine {
             case "Main.Timers.EncodeDate" -> {
                 int yr = (int) (ins.size() > 1 ? ins.get(1).getRuntimeValue() : 2026);
                 int mon = Math.clamp((int) (ins.size() > 2 ? ins.get(2).getRuntimeValue() : 1), 1, 12);
-                int maxDay = java.time.YearMonth.of(Math.clamp(yr, 1970, 9999), mon).lengthOfMonth();
-                int day = Math.clamp((int) (ins.size() > 3 ? ins.get(3).getRuntimeValue() : 1), 1, maxDay);
-                int hr = Math.clamp((int) (ins.size() > 4 ? ins.get(4).getRuntimeValue() : 0), 0, 23);
-                int min = Math.clamp((int) (ins.size() > 5 ? ins.get(5).getRuntimeValue() : 0), 0, 59);
-                int sec = Math.clamp((int) (ins.size() > 6 ? ins.get(6).getRuntimeValue() : 0), 0, 59);
+                int day = (int) (ins.size() > 3 ? ins.get(3).getRuntimeValue() : 1);
+                int hr = (int) (ins.size() > 4 ? ins.get(4).getRuntimeValue() : 0);
+                int min = (int) (ins.size() > 5 ? ins.get(5).getRuntimeValue() : 0);
+                int sec = (int) (ins.size() > 6 ? ins.get(6).getRuntimeValue() : 0);
                 try {
                     cz.maramat.model.TimeZoneRule tz = cz.maramat.model.TimeZoneRule.fromBlock(b);
-                    long epoch = tz.localToUtc(yr, mon, day, hr, min, sec);
+                    long baseEpoch = tz.localToUtc(yr, mon, 1, 0, 0, 0);
+                    long epoch = baseEpoch + (day - 1L) * 86400L + hr * 3600L + min * 60L + sec;
                     outs.getFirst().setRuntimeValue(DataType.convertValue(epoch, DataType.LONG, outs.getFirst().getDataType()));
                 } catch (Exception ignored) {
                     outs.getFirst().setRuntimeValue(0.0);

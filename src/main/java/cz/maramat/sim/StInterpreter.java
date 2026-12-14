@@ -526,8 +526,9 @@ public final class StInterpreter {
             if (fbType.startsWith("INST_")) {
                 fbType = fbType.substring(5);
             } else {
-                for (String known : List.of("SR", "RS", "TON", "TOF", "TP", "CTU", "CTD", "CTUD", "R_TRIG", "F_TRIG", "RANDOM", "RND", "SINGLEPULSE", "ONESHOT", "COUNTER", "CNTR")) {
-                    if (fbType.endsWith("_" + known) || fbType.equals(known)) {
+                for (String known : List.of("CTUD", "R_TRIG", "F_TRIG", "SINGLEPULSE", "ONESHOT", "COUNTER", "CNTR",
+                        "TON", "TOF", "TP", "CTU", "CTD", "SR", "RS", "RANDOM", "RND")) {
+                    if (fbType.equals(known) || fbType.endsWith("_" + known) || fbType.startsWith(known)) {
                         fbType = known;
                         break;
                     }
@@ -595,7 +596,7 @@ public final class StInterpreter {
 
         switch (fbType) {
             case "SR" -> {
-                boolean s = inVals.getOrDefault("S", 0.0) != 0.0;
+                boolean s = inVals.getOrDefault("S1", inVals.getOrDefault("S", 0.0)) != 0.0;
                 boolean r = inVals.getOrDefault("R", 0.0) != 0.0;
                 boolean q = ctx.localVars.getOrDefault(instName + "._q", 0.0) != 0.0;
                 if (s) q = true;
@@ -606,7 +607,7 @@ public final class StInterpreter {
             }
             case "RS" -> {
                 boolean s = inVals.getOrDefault("S", 0.0) != 0.0;
-                boolean r = inVals.getOrDefault("R", 0.0) != 0.0;
+                boolean r = inVals.getOrDefault("R1", inVals.getOrDefault("R", 0.0)) != 0.0;
                 boolean q = ctx.localVars.getOrDefault(instName + "._q", 0.0) != 0.0;
                 if (r) q = false;
                 else if (s) q = true;
@@ -630,7 +631,7 @@ public final class StInterpreter {
             }
             case "TON", "TIMER" -> {
                 boolean in = inVals.getOrDefault("IN", 0.0) != 0.0;
-                double pt = inVals.getOrDefault("PT", 0.0);
+                double pt = inVals.getOrDefault("PT", 1000.0);
                 double et = ctx.localVars.getOrDefault(instName + "._et", 0.0);
                 if (in) {
                     et = Math.min(pt, et + ctx.dtMs);
@@ -643,8 +644,8 @@ public final class StInterpreter {
             }
             case "TOF" -> {
                 boolean in = inVals.getOrDefault("IN", 0.0) != 0.0;
-                double pt = inVals.getOrDefault("PT", 0.0);
-                double et = ctx.localVars.getOrDefault(instName + "._et", 0.0);
+                double pt = inVals.getOrDefault("PT", 1000.0);
+                double et = ctx.localVars.getOrDefault(instName + "._et", pt);
                 if (in) {
                     et = 0.0;
                 } else if (et < pt) {
@@ -656,7 +657,7 @@ public final class StInterpreter {
             }
             case "TP" -> {
                 boolean in = inVals.getOrDefault("IN", 0.0) != 0.0;
-                double pt = inVals.getOrDefault("PT", 0.0);
+                double pt = inVals.getOrDefault("PT", 1000.0);
                 boolean prevIn = ctx.localVars.getOrDefault(instName + "._prevIn", 0.0) != 0.0;
                 double et = ctx.localVars.getOrDefault(instName + "._et", 0.0);
                 boolean active = ctx.localVars.getOrDefault(instName + "._active", 0.0) != 0.0;

@@ -61,7 +61,7 @@ public class SimulatorBridgeServer {
         if (running.get()) {
             return;
         }
-        ServerSocket ss = new ServerSocket(port, 16);
+        ServerSocket ss = new ServerSocket(port, 16, java.net.InetAddress.getLoopbackAddress());
         ss.setReuseAddress(true);
         this.serverSocket = ss;
         this.running.set(true);
@@ -117,6 +117,10 @@ public class SimulatorBridgeServer {
         while (running.get()) {
             try {
                 Socket client = ss.accept();
+                if (activeClients.size() >= 16) {
+                    try { client.close(); } catch (IOException ignored) {}
+                    continue;
+                }
                 client.setTcpNoDelay(true);
                 client.setSoTimeout(30_000);
                 activeClients.add(client);
@@ -155,12 +159,7 @@ public class SimulatorBridgeServer {
         int state = 0;
         byte[] hdr = new byte[MaraProtClient.HEADER_BYTES];
         while (state < 2) {
-            int b;
-            try {
-                b = in.read();
-            } catch (java.net.SocketTimeoutException e) {
-                continue;
-            }
+            int b = in.read();
             if (b < 0) return null;
             if (state == 0 && b == MaraProtClient.MAGIC_0) {
                 hdr[0] = (byte) b;
@@ -296,6 +295,9 @@ public class SimulatorBridgeServer {
                 yield buildResponse(stationId, seqId, opcode, 0, bb.array(), reqEncrypted, session);
             }
             case MaraProtClient.OP_VM_CONTROL -> {
+                if (simEngine.getState() == SimulationEngine.State.WATCH_MODE) {
+                    yield buildResponse(stationId, seqId, opcode, 5, new byte[0], reqEncrypted, session);
+                }
                 if (payload.length < 1) {
                     yield buildResponse(stationId, seqId, opcode, 3, new byte[0], reqEncrypted, session);
                 }
@@ -340,6 +342,9 @@ public class SimulatorBridgeServer {
                 yield buildResponse(stationId, seqId, opcode, 0, bos.toByteArray(), reqEncrypted, session);
             }
             case OP_OPERAND_WRITE_BATCH -> {
+                if (simEngine.getState() == SimulationEngine.State.WATCH_MODE) {
+                    yield buildResponse(stationId, seqId, opcode, 5, new byte[0], reqEncrypted, session);
+                }
                 if (payload.length < 2) {
                     yield buildResponse(stationId, seqId, opcode, 3, new byte[0], reqEncrypted, session);
                 }
@@ -408,7 +413,8 @@ public class SimulatorBridgeServer {
 
     private String resolvePassword(Project project) {
         if (project != null && project.getUnitConfig() != null) {
-            return project.getUnitConfig().getAccessPassword();
+            String pw = project.getUnitConfig().getAccessPassword();
+            if (pw != null && !pw.isBlank()) return pw;
         }
         return "admin";
     }
