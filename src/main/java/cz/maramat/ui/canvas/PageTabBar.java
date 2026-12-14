@@ -439,7 +439,7 @@ public class PageTabBar extends JPanel {
         JMenuItem dupItem = new JMenuItem("Duplicate Page");
         dupItem.addActionListener(e -> {
             Page src = project.getPages().get(idx);
-            Page copy = src.copy();
+            Page copy = src.duplicateCopy();
             copy.setName(src.getName() + "_Copy");
             project.getPages().add(idx + 1, copy);
             project.setDirty(true);

@@ -38,7 +38,7 @@ public class BlockInstance {
     private int minBodyGridHeight;
     private int threadId;
     private int order;
-    private HeaderColor headerColor = HeaderColor.CL_DEFAULT;
+    private HeaderColor headerColor = HeaderColor.CL_MARAMAT;
     private String description = "";
 
     private final List<PinInstance> inputs = new ArrayList<>();
@@ -79,12 +79,15 @@ public class BlockInstance {
             customProperties.put("InputCount", Integer.toString(Math.max(2, dataInputs)));
         }
         if (def.isConfigurableDataType()) {
-            DataType dt = DataType.INT;
-            if (!outputs.isEmpty()) {
-                dt = outputs.getFirst().getDataType();
-            } else if (!inputs.isEmpty()) {
-                dt = inputs.getLast().getDataType();
-            }
+            DataType dt = outputs.stream()
+                    .map(PinInstance::getDataType)
+                    .filter(t -> t != DataType.BOOL)
+                    .findFirst()
+                    .orElseGet(() -> inputs.stream()
+                            .filter(p -> !"En".equals(p.getShortName()) && p.getDataType() != DataType.BOOL)
+                            .map(PinInstance::getDataType)
+                            .findFirst()
+                            .orElse(!outputs.isEmpty() ? outputs.getFirst().getDataType() : DataType.INT));
             customProperties.put("DataType", dt.name());
         }
         if (definitionId.equals("IO.IREF")) {
@@ -315,7 +318,9 @@ public class BlockInstance {
                                            String fullName, DataType dt, String defConst) {
         PinInstance old = prev.get(shortName);
         if (old != null) {
-            return new PinInstance(shortName, fullName, dt, old.isNegated(), old.getConstantValue());
+            PinInstance np = new PinInstance(shortName, fullName, dt, old.isInput(), old.getConstantValue());
+            np.setNegated(old.isNegated());
+            return np;
         }
         return new PinInstance(shortName, fullName, dt, false, defConst);
     }
@@ -567,29 +572,37 @@ public class BlockInstance {
         this.minBodyGridHeight = def.getMinBodyGridHeight();
 
         List<PinInstance> oldInputs = new ArrayList<>(this.inputs);
+        java.util.Map<String, PinInstance> oldInByName = new java.util.HashMap<>();
+        for (PinInstance p : oldInputs) oldInByName.putIfAbsent(p.getShortName().toLowerCase(java.util.Locale.ROOT), p);
         this.inputs.clear();
         List<PinSpec> defIns = def.getDefaultInputs();
         for (int i = 0; i < defIns.size(); i++) {
             PinSpec ps = defIns.get(i);
             PinInstance np = new PinInstance(ps.shortName(), ps.fullName(), ps.dataType(), true, ps.defaultConstant());
-            if (i < oldInputs.size()) {
+            PinInstance match = oldInByName.get(ps.shortName().toLowerCase(java.util.Locale.ROOT));
+            if (match == null && i < oldInputs.size()) match = oldInputs.get(i);
+            if (match != null) {
                 try {
-                    np.setConstantValue(oldInputs.get(i).getConstantValue());
+                    np.setConstantValue(match.getConstantValue());
                 } catch (Exception ignored) {
                 }
-                np.setNegated(oldInputs.get(i).isNegated());
+                np.setNegated(match.isNegated());
             }
             this.inputs.add(np);
         }
 
         List<PinInstance> oldOutputs = new ArrayList<>(this.outputs);
+        java.util.Map<String, PinInstance> oldOutByName = new java.util.HashMap<>();
+        for (PinInstance p : oldOutputs) oldOutByName.putIfAbsent(p.getShortName().toLowerCase(java.util.Locale.ROOT), p);
         this.outputs.clear();
         List<PinSpec> defOuts = def.getDefaultOutputs();
         for (int i = 0; i < defOuts.size(); i++) {
             PinSpec ps = defOuts.get(i);
             PinInstance np = new PinInstance(ps.shortName(), ps.fullName(), ps.dataType(), false, ps.defaultConstant());
-            if (i < oldOutputs.size()) {
-                np.setNegated(oldOutputs.get(i).isNegated());
+            PinInstance match = oldOutByName.get(ps.shortName().toLowerCase(java.util.Locale.ROOT));
+            if (match == null && i < oldOutputs.size()) match = oldOutputs.get(i);
+            if (match != null) {
+                np.setNegated(match.isNegated());
             }
             this.outputs.add(np);
         }

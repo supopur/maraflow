@@ -46,6 +46,25 @@ public class Page {
         return p;
     }
 
+    /** Copies the page with fresh block IDs and remapped wire endpoints (for Duplicate / Import Page). */
+    public Page duplicateCopy() {
+        Page p = copy();
+        java.util.Map<String, String> idMap = new java.util.HashMap<>();
+        for (BlockInstance b : p.blocks) {
+            String oldId = b.getId();
+            String newId = java.util.UUID.randomUUID().toString();
+            b.setId(newId);
+            if (oldId != null) idMap.put(oldId, newId);
+        }
+        for (Wire w : p.wires) {
+            String ns = idMap.get(w.getSourceBlockId());
+            if (ns != null) w.setSourceBlockId(ns);
+            String nt = idMap.get(w.getTargetBlockId());
+            if (nt != null) w.setTargetBlockId(nt);
+        }
+        return p;
+    }
+
     public String getName() {
         return name;
     }

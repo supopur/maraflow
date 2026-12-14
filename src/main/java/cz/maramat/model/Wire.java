@@ -347,6 +347,10 @@ public class Wire {
         return userEditedRoute;
     }
 
+    public void setUserEditedRoute(boolean userEditedRoute) {
+        this.userEditedRoute = userEditedRoute;
+    }
+
     public void setManualRoute(List<Point2D.Double> points) {
         gridPoints.clear();
         if (points != null) {

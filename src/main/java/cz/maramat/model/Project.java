@@ -1,5 +1,7 @@
 package cz.maramat.model;
 
+import cz.maramat.update.UpdateClient;
+
 import java.awt.Point;
 import java.awt.geom.Point2D;
 import java.io.File;
@@ -294,17 +296,47 @@ public class Project {
                 if (b.getDefinitionId().startsWith("Macro.User.")) {
                     BlockDefinition def = BlockCatalog.getById(b.getDefinitionId());
                     if (def != null) {
+                        List<String> oldInNames = b.getInputs().stream().map(PinInstance::getShortName).toList();
+                        List<String> oldOutNames = b.getOutputs().stream().map(PinInstance::getShortName).toList();
                         b.setTypeName(def.getTypeName());
                         b.syncPinsWithDefinition(def);
-                        page.getWires().removeIf(w ->
-                                (w.getSourceBlockId().equals(b.getId()) && w.getSourcePinIndex() >= b.getOutputs().size())
-                                || (w.getTargetBlockId().equals(b.getId()) && w.getTargetPinIndex() >= b.getInputs().size())
-                        );
+                        java.util.Iterator<Wire> it = page.getWires().iterator();
+                        while (it.hasNext()) {
+                            Wire w = it.next();
+                            if (w.getSourceBlockId().equals(b.getId())) {
+                                int idx = w.getSourcePinIndex();
+                                String name = (idx >= 0 && idx < oldOutNames.size()) ? oldOutNames.get(idx) : null;
+                                int newIdx = findPinIndexByName(b.getOutputs(), name, idx);
+                                if (newIdx < 0 || newIdx >= b.getOutputs().size()) {
+                                    it.remove();
+                                } else {
+                                    w.setSourcePinIndex(newIdx);
+                                }
+                            } else if (w.getTargetBlockId().equals(b.getId())) {
+                                int idx = w.getTargetPinIndex();
+                                String name = (idx >= 0 && idx < oldInNames.size()) ? oldInNames.get(idx) : null;
+                                int newIdx = findPinIndexByName(b.getInputs(), name, idx);
+                                if (newIdx < 0 || newIdx >= b.getInputs().size()) {
+                                    it.remove();
+                                } else {
+                                    w.setTargetPinIndex(newIdx);
+                                }
+                            }
+                        }
                         page.updateWiresForBlock(b);
                     }
                 }
             }
         }
+    }
+
+    private static int findPinIndexByName(List<PinInstance> pins, String oldName, int fallbackIdx) {
+        if (oldName != null) {
+            for (int i = 0; i < pins.size(); i++) {
+                if (oldName.equalsIgnoreCase(pins.get(i).getShortName())) return i;
+            }
+        }
+        return (oldName == null && fallbackIdx >= 0 && fallbackIdx < pins.size()) ? fallbackIdx : -1;
     }
 
     /**
@@ -314,7 +346,7 @@ public class Project {
         if (oldMacroName == null || newMacroName == null) return;
         String oldClean = oldMacroName.startsWith("*") ? oldMacroName.substring(1).trim() : oldMacroName.trim();
         String newClean = newMacroName.startsWith("*") ? newMacroName.substring(1).trim() : newMacroName.trim();
-        if (oldClean.isEmpty() || newClean.isEmpty() || oldClean.equalsIgnoreCase(newClean)) return;
+        if (oldClean.isEmpty() || newClean.isEmpty() || oldClean.equals(newClean)) return;
 
         String oldDefId = "Macro.User." + oldClean;
         String newDefId = "Macro.User." + newClean;
@@ -396,11 +428,12 @@ public class Project {
     }
 
     public String formatWindowTitle() {
+        String ver = UpdateClient.displayVersion(VERSION);
         if (projectFile == null) {
-            return "Unsaved* (" + projectName + ") - Maraflow V" + VERSION;
+            return "Unsaved* (" + projectName + ") - Maraflow V" + ver;
         }
         String star = dirty ? "*" : "";
-        return projectName + star + " (" + projectFile.getParent() + ") - Maraflow V" + VERSION;
+        return projectName + star + " (" + projectFile.getParent() + ") - Maraflow V" + ver;
     }
 
     public String formatEditorPanelTitle() {

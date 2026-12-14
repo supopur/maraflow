@@ -166,6 +166,7 @@ public final class MflProjectSerializer {
                 props.setProperty(wp + "dstBlock", w.getTargetBlockId());
                 props.setProperty(wp + "dstPin", Integer.toString(w.getTargetPinIndex()));
                 props.setProperty(wp + "hidden", Boolean.toString(w.isHidden()));
+                props.setProperty(wp + "userEditedRoute", Boolean.toString(w.isUserEditedRoute()));
                 props.setProperty(wp + "busId", w.getBusId() == null ? "" : w.getBusId());
                 StringBuilder pts = new StringBuilder();
                 for (int k = 0; k < w.getGridPoints().size(); k++) {
@@ -238,10 +239,12 @@ public final class MflProjectSerializer {
             }
         }
 
+        boolean addedAudit = false;
         byte[] fileBytes;
         if (project.isProtectedProject()) {
             Classroom classroom = Classroom.current();
             project.getAuditTrail().add(classroom.auditEntry("saved"));
+            addedAudit = true;
             writeAuditTrail(props, project.getAuditTrail());
             java.io.ByteArrayOutputStream xml = new java.io.ByteArrayOutputStream();
             props.storeToXML(xml, "Maraflow PLC Project (.mfl)", "UTF-8");
@@ -262,12 +265,25 @@ public final class MflProjectSerializer {
         if (parentDir != null) {
             java.nio.file.Files.createDirectories(parentDir);
         }
+        java.util.Set<java.nio.file.attribute.PosixFilePermission> existingPerms = null;
+        try {
+            if (java.nio.file.Files.exists(targetPath)) {
+                existingPerms = java.nio.file.Files.getPosixFilePermissions(targetPath);
+            } else {
+                existingPerms = java.nio.file.attribute.PosixFilePermissions.fromString("rw-r--r--");
+            }
+        } catch (UnsupportedOperationException | IOException ignored) {}
         java.nio.file.Path tmpPath = java.nio.file.Files.createTempFile(
                 parentDir != null ? parentDir : java.nio.file.Path.of("."),
                 ".maraflow_save_", ".tmp");
         try {
             try (FileOutputStream out = new FileOutputStream(tmpPath.toFile())) {
                 out.write(fileBytes);
+            }
+            if (existingPerms != null) {
+                try {
+                    java.nio.file.Files.setPosixFilePermissions(tmpPath, existingPerms);
+                } catch (UnsupportedOperationException | IOException ignored) {}
             }
             try {
                 java.nio.file.Files.move(tmpPath, targetPath,
@@ -277,6 +293,11 @@ public final class MflProjectSerializer {
                 java.nio.file.Files.move(tmpPath, targetPath,
                         java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             }
+        } catch (IOException | RuntimeException ex) {
+            if (addedAudit && !project.getAuditTrail().isEmpty()) {
+                project.getAuditTrail().removeLast();
+            }
+            throw ex;
         } finally {
             java.nio.file.Files.deleteIfExists(tmpPath);
         }
@@ -592,16 +613,12 @@ public final class MflProjectSerializer {
                 boolean activeLow = Boolean.parseBoolean(props.getProperty(rp + "activeLow", "true"));
                 boolean enabled = Boolean.parseBoolean(props.getProperty(rp + "enabled", "true"));
                 String desc = props.getProperty(rp + "desc", "");
-                if (!enabled && ("Main Panel Mushroom E-Stop (NC Active Low)".equals(desc)
-                        || "Safety Light Curtain Trip (NO Active High)".equals(desc))) {
-                    continue;
-                }
                 ecfg.getInputRules().add(new EStopConfig.InputRule(ch, activeLow, enabled, desc));
             }
         }
 
-        int tagCount = Integer.parseInt(props.getProperty("project.tagCount", "0"));
-        if (tagCount > 0) {
+        if (props.containsKey("project.tagCount")) {
+            int tagCount = Integer.parseInt(props.getProperty("project.tagCount", "0"));
             project.getSymbolicTags().clear();
             project.getSymbolicTagDescriptions().clear();
             for (int ti = 0; ti < tagCount; ti++) {
@@ -665,6 +682,7 @@ public final class MflProjectSerializer {
                 Wire w = new Wire(srcB, srcP, dstB, dstP, netName, new Point(0, 0), new Point(1, 0));
                 w.setNetName(netName, Boolean.parseBoolean(props.getProperty(wp + "customNetName", "false")));
                 w.setHidden(Boolean.parseBoolean(props.getProperty(wp + "hidden", "false")));
+                w.setUserEditedRoute(Boolean.parseBoolean(props.getProperty(wp + "userEditedRoute", "false")));
                 String busId = props.getProperty(wp + "busId", "");
                 w.setBusId(busId.isEmpty() ? null : busId);
 
@@ -710,8 +728,8 @@ public final class MflProjectSerializer {
                 int gw = Integer.parseInt(props.getProperty(gp + "gridW", "6"));
                 int gh = Integer.parseInt(props.getProperty(gp + "gridH", "4"));
                 GraphicElement g = new GraphicElement(kind, gx, gy, gw, gh);
-                g.setStrokeColor(new Color(Integer.parseInt(props.getProperty(gp + "strokeRgb", "-13421773"))));
-                g.setFillColor(new Color(Integer.parseInt(props.getProperty(gp + "fillRgb", "-984840"))));
+                g.setStrokeColor(new Color(Integer.parseInt(props.getProperty(gp + "strokeRgb", "-13421773")), true));
+                g.setFillColor(new Color(Integer.parseInt(props.getProperty(gp + "fillRgb", "-984840")), true));
                 g.setFilled(Boolean.parseBoolean(props.getProperty(gp + "filled", "false")));
                 g.setStrokeWidth(Integer.parseInt(props.getProperty(gp + "strokeWidth", "1")));
                 g.setDashed(Boolean.parseBoolean(props.getProperty(gp + "dashed", "false")));
@@ -724,11 +742,11 @@ public final class MflProjectSerializer {
                 g.setIndicatorPin(props.getProperty(gp + "indicatorPin", ""));
                 String actRgb = props.getProperty(gp + "indicatorActiveColor");
                 if (actRgb != null) {
-                    try { g.setIndicatorActiveColor(new Color(Integer.parseInt(actRgb))); } catch (Exception ignored) {}
+                    try { g.setIndicatorActiveColor(new Color(Integer.parseInt(actRgb), true)); } catch (Exception ignored) {}
                 }
                 String inactRgb = props.getProperty(gp + "indicatorInactiveColor");
                 if (inactRgb != null) {
-                    try { g.setIndicatorInactiveColor(new Color(Integer.parseInt(inactRgb))); } catch (Exception ignored) {}
+                    try { g.setIndicatorInactiveColor(new Color(Integer.parseInt(inactRgb), true)); } catch (Exception ignored) {}
                 }
                 page.getGraphics().add(g);
             }
@@ -769,6 +787,8 @@ public final class MflProjectSerializer {
             el = new LadderElement(fb);
         } else {
             el = new LadderElement(kind, srcOperand, operand);
+            if (operand.isEmpty()) el.setOperand("");
+            if (srcOperand.isEmpty()) el.setSourceOperand("");
         }
         el.setId(props.getProperty(ep + "id", el.getId()));
         el.setComment(props.getProperty(ep + "comment", ""));
@@ -796,7 +816,7 @@ public final class MflProjectSerializer {
         b.setId(props.getProperty(bp + "id", b.getId()));
         b.setDefinitionId(defId);
         b.setTypeName(props.getProperty(bp + "typeName", def.getTypeName()));
-        b.setHeaderColor(HeaderColor.fromLabel(props.getProperty(bp + "color", "clDefault")));
+        b.setHeaderColor(HeaderColor.fromLabel(props.getProperty(bp + "color", "clMaramat")));
         b.setDescription(props.getProperty(bp + "description", ""));
 
         int propCount = Integer.parseInt(props.getProperty(bp + "propCount", "0"));
@@ -837,6 +857,7 @@ public final class MflProjectSerializer {
                 b.getOutputs().add(pin);
             }
         }
+        b.syncSystemCmdVisualPin();
         return b;
     }
 }

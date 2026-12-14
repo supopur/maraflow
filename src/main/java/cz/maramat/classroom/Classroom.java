@@ -253,6 +253,9 @@ public final class Classroom {
             out.writeBytes(wrapped);
             Files.write(tmp, out.toByteArray());
             try {
+                Files.setPosixFilePermissions(tmp, java.nio.file.attribute.PosixFilePermissions.fromString("rw-r--r--"));
+            } catch (UnsupportedOperationException ignored) {}
+            try {
                 Files.move(tmp, keyFile(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             } catch (AtomicMoveNotSupportedException e) {
                 Files.move(tmp, keyFile(), StandardCopyOption.REPLACE_EXISTING);

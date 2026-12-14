@@ -1770,7 +1770,7 @@ public class MainWindow extends JFrame {
             if (chosen != null) {
                 for (Page p : externalProj.getPages()) {
                     if (p.getName().equals(chosen)) {
-                        Page imported = p.copy();
+                        Page imported = p.duplicateCopy();
                         project.getPages().add(imported);
                         project.setDirty(true);
                         BlockCatalog.syncMacrosFromProject(project);
@@ -1784,6 +1784,8 @@ public class MainWindow extends JFrame {
             }
         } catch (Exception ex) {
             JOptionPane.showMessageDialog(this, "Import failed:\n" + ex.getMessage(), "Import Error", JOptionPane.ERROR_MESSAGE);
+        } finally {
+            BlockCatalog.syncMacrosFromProject(project);
         }
     }
 
