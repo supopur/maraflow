@@ -3,7 +3,7 @@ package cz.maramat.model;
 import java.awt.Color;
 
 public enum HeaderColor {
-    CL_DEFAULT("clDefault", new Color(0x00, 0x80, 0x80)),
+    CL_MARAMAT("clMaramat", new Color(0x0F, 0x60, 0xAA)),
     CL_NAVY("clNavy", new Color(0x00, 0x33, 0x66)),
     CL_OLIVE("clOlive", new Color(0x55, 0x6B, 0x2F)),
     CL_MAROON("clMaroon", new Color(0x80, 0x00, 0x00)),
@@ -33,7 +33,7 @@ public enum HeaderColor {
                 return hc;
             }
         }
-        return CL_DEFAULT;
+        return CL_MARAMAT;
     }
 
     @Override

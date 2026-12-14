@@ -41,7 +41,7 @@ public final class AppSettings {
     // Appearance / Visual
     private Theme theme = Theme.LIGHT;
     private int uiScalePercent = 100; // Snaps every 25: 100, 125, 150, 175, 200, 225, 250
-    private HeaderColor defaultHeaderColor = HeaderColor.CL_DEFAULT;
+    private HeaderColor defaultHeaderColor = HeaderColor.CL_MARAMAT;
     private boolean antialiasText = true;
     private boolean showGridByDefault = true;
     private boolean showExecInfoByDefault = true;
