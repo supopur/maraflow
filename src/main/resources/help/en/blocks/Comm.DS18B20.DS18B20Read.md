@@ -17,11 +17,13 @@ see: [blocks/Comm.I2C.TMP75, editor/problems, concepts/execution-order]
 | **Sensor ROM** | Which sensor on the bus: `First Found`..`Fourth Found` (order of the bus scan), or the 64-bit ROM code of one sensor. **Scan** reads the codes from the connected PLC. |
 | **Resolution** | `9..12` bits. The current firmware does not send this setting to the sensor: it measures with the resolution stored in the sensor (12 bits from the factory). |
 
-A ROM code is safer than `First Found` as soon as there is more than one sensor. The scan order depends on the codes, not on the wiring, so adding a sensor can shift the `... Found` positions.
+A ROM code is safer than `First Found` as soon as there is more than one sensor. The scan order depends on the codes, not on the wiring, so after a restart or upload an added sensor can shift the `... Found` positions.
 
 ## How it reads
 
-- The PLC scans the bus once, the first time the block runs after start-up or after a program upload. A sensor connected later is found only after the next upload or restart. A sensor given by its ROM code is read even if the scan missed it.
+- The PLC scans the bus the first time the block runs after start-up or after a program upload. It scans again while a `... Found` position has no sensor, or while the sensor at that position has stopped answering: first after 5 s, then at growing intervals up to once a minute. A scan holds up the program for about 15 ms per sensor on the bus.
+- Once found, a sensor keeps its `... Found` position. If it stops answering, the other positions do not shift, and it is read again as soon as it answers. A new sensor found by a later scan takes the position of a sensor that has stopped answering (a replaced sensor), otherwise the next free position.
+- A sensor given by its ROM code is read even if the scan missed it, and again as soon as it answers.
 - All sensors on the bus convert at the same time. The PLC waits 760 ms for the conversion, then reads each sensor in turn.
 - The bus moves one step each time a DS18B20 block runs with `En` = `1`. In thread `T:2` (100 ms) a new value arrives about once a second; in `T:1` (1 s) it takes several seconds.
 - Several blocks may read the same pin. They share one bus cycle and the same readings.
@@ -30,6 +32,8 @@ A ROM code is safer than `First Found` as soon as there is more than one sensor.
 
 - Until the first reading, `Tmp` is `0` and `Ok` is `0`.
 - After a failed reading (no answer, checksum error), `Ok` is `0` and `Tmp` keeps the last good value.
+- A data line shorted to GND counts as a failed reading, not as 0 °C.
+- A sensor reports 85 °C right after it gets power, before its first measurement. A reading of exactly 85 °C counts only when two readings in a row give it.
 - If the chosen `... Found` position has no sensor (for example `Second Found` with one sensor on the bus), `Tmp` is `0` and `Ok` is `0`.
 - While `En` is `0`, `Ok` is `0` and `Tmp` keeps its value.
 
@@ -39,7 +43,7 @@ Logic that acts on `Tmp` should check `Ok` first, so a broken cable cannot freez
 
 - Data (DQ) to the chosen pin, GND to GND, VDD to the sensor supply. The connection is three-wire: parasite power (VDD tied to GND) is not supported.
 - The PLC switches on only the weak internal pull-up of the pin. An external pull-up resistor from DQ to the sensor supply (4.7 kΩ is the usual value) is needed, especially with long cables or several sensors.
-- All DS18B20 blocks in a program must use one 1-Wire pin. The PLC runs one 1-Wire bus at a time; blocks on two different pins disturb each other and neither delivers readings.
+- DS18B20 blocks can use up to four different 1-Wire pins. Each pin is its own bus with its own scan and readings.
 
 ## Example
 
